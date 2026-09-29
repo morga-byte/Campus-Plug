@@ -1,0 +1,687 @@
+package com.campusplug.app
+
+import android.os.Bundle
+import android.util.Patterns
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.google.firebase.auth.FirebaseAuth
+
+private val PlugBlue = Color(0xFF2563EB)
+private val PlugDark = Color(0xFF0F172A)
+private val PlugMuted = Color(0xFF64748B)
+private val PlugLight = Color(0xFFF8FAFC)
+
+class MainActivity : ComponentActivity() {
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        setContent {
+            MaterialTheme {
+                Surface(
+                    modifier = Modifier.fillMaxSize(),
+                    color = PlugLight
+                ) {
+                    CampusPlugAuth()
+                }
+            }
+        }
+    }
+}
+
+private enum class AuthScreen {
+    SIGN_IN,
+    SIGN_UP,
+    FORGOT,
+    HOME
+}
+
+@Composable
+fun CampusPlugAuth() {
+
+    var screen by remember { mutableStateOf(AuthScreen.SIGN_IN) }
+
+    when (screen) {
+        AuthScreen.SIGN_IN -> {
+            SignInScreen(
+                onSignUp = { screen = AuthScreen.SIGN_UP },
+                onForgotPassword = { screen = AuthScreen.FORGOT },
+                onSignedIn = { screen = AuthScreen.HOME }
+            )
+        }
+
+        AuthScreen.SIGN_UP -> {
+            SignUpScreen(
+                onSignIn = { screen = AuthScreen.SIGN_IN },
+                onSignedUp = { screen = AuthScreen.HOME }
+            )
+        }
+
+        AuthScreen.FORGOT -> {
+            ForgotPasswordScreen(
+                onBack = { screen = AuthScreen.SIGN_IN }
+            )
+        }
+
+        AuthScreen.HOME -> {
+            HomeScreen(
+                onLogout = {
+                    FirebaseAuth.getInstance().signOut()
+                    screen = AuthScreen.SIGN_IN
+                }
+            )
+        }
+    }
+}
+
+@Composable
+private fun CampusLogo() {
+    Box(
+        modifier = Modifier
+            .size(72.dp)
+            .background(
+                brush = Brush.linearGradient(
+                    listOf(
+                        PlugBlue,
+                        Color(0xFF60A5FA)
+                    )
+                ),
+                shape = RoundedCornerShape(20.dp)
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = "CP",
+            color = Color.White,
+            fontSize = 27.sp,
+            fontWeight = FontWeight.Bold
+        )
+    }
+}
+
+@Composable
+private fun BrandHeader() {
+    CampusLogo()
+
+    Spacer(modifier = Modifier.height(14.dp))
+
+    Text(
+        text = "Campus Plug",
+        fontSize = 28.sp,
+        fontWeight = FontWeight.Bold,
+        color = PlugDark
+    )
+
+    Text(
+        text = "Everything campus. One place.",
+        fontSize = 15.sp,
+        color = PlugMuted
+    )
+}
+
+@Composable
+private fun CampusTextField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    label: String,
+    placeholder: String,
+    password: Boolean = false,
+    keyboardType: KeyboardType = KeyboardType.Text
+) {
+    var visible by remember { mutableStateOf(false) }
+
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        modifier = Modifier.fillMaxWidth(),
+        label = { Text(label) },
+        placeholder = { Text(placeholder) },
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(
+            keyboardType = keyboardType
+        ),
+        visualTransformation =
+            if (password && !visible)
+                PasswordVisualTransformation()
+            else
+                VisualTransformation.None,
+        trailingIcon = {
+            if (password) {
+                TextButton(
+                    onClick = { visible = !visible }
+                ) {
+                    Text(
+                        if (visible) "HIDE" else "SHOW",
+                        color = PlugBlue
+                    )
+                }
+            }
+        },
+        shape = RoundedCornerShape(14.dp)
+    )
+}
+
+@Composable
+private fun SignInScreen(
+    onSignUp: () -> Unit,
+    onForgotPassword: () -> Unit,
+    onSignedIn: () -> Unit
+) {
+    val auth = remember { FirebaseAuth.getInstance() }
+
+    var email by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var message by remember { mutableStateOf("") }
+    var loading by remember { mutableStateOf(false) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 24.dp)
+            .verticalScroll(androidx.compose.foundation.rememberScrollState()),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Spacer(modifier = Modifier.height(54.dp))
+
+        BrandHeader()
+
+        Spacer(modifier = Modifier.height(38.dp))
+
+        Column(
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(
+                text = "Welcome back 👋",
+                fontSize = 28.sp,
+                fontWeight = FontWeight.Bold,
+                color = PlugDark
+            )
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            Text(
+                text = "Sign in to continue to Campus Plug.",
+                fontSize = 15.sp,
+                color = PlugMuted
+            )
+
+            Spacer(modifier = Modifier.height(26.dp))
+
+            CampusTextField(
+                value = email,
+                onValueChange = {
+                    email = it
+                    message = ""
+                },
+                label = "Email",
+                placeholder = "you@example.com",
+                keyboardType = KeyboardType.Email
+            )
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            CampusTextField(
+                value = password,
+                onValueChange = {
+                    password = it
+                    message = ""
+                },
+                label = "Password",
+                placeholder = "Enter your password",
+                password = true,
+                keyboardType = KeyboardType.Password
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End
+            ) {
+                TextButton(
+                    onClick = onForgotPassword
+                ) {
+                    Text(
+                        "Forgot password?",
+                        color = PlugBlue,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+
+            if (message.isNotEmpty()) {
+                Text(
+                    text = message,
+                    color = MaterialTheme.colorScheme.error,
+                    fontSize = 14.sp,
+                    modifier = Modifier.padding(bottom = 10.dp)
+                )
+            }
+
+            Button(
+                onClick = {
+                    if (!Patterns.EMAIL_ADDRESS.matcher(email).matches()) {
+                        message = "Enter a valid email address."
+                        return@Button
+                    }
+
+                    if (password.length < 6) {
+                        message = "Password must be at least 6 characters."
+                        return@Button
+                    }
+
+                    loading = true
+                    message = ""
+
+                    auth.signInWithEmailAndPassword(email.trim(), password)
+                        .addOnCompleteListener { task ->
+                            loading = false
+
+                            if (task.isSuccessful) {
+                                onSignedIn()
+                            } else {
+                                message =
+                                    task.exception?.localizedMessage
+                                        ?: "Sign in failed."
+                            }
+                        }
+                },
+                enabled = !loading,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(56.dp),
+                shape = RoundedCornerShape(15.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = PlugBlue
+                )
+            ) {
+                Text(
+                    if (loading) "Signing in..." else "Sign in",
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+
+            Spacer(modifier = Modifier.height(24.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                HorizontalDivider(modifier = Modifier.weight(1f))
+                Text(
+                    "  OR  ",
+                    color = PlugMuted,
+                    fontSize = 13.sp
+                )
+                HorizontalDivider(modifier = Modifier.weight(1f))
+            }
+
+            Spacer(modifier = Modifier.height(20.dp))
+
+            OutlinedButton(
+                onClick = {
+                    message = "Google sign-in will be connected next."
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(54.dp),
+                shape = RoundedCornerShape(15.dp)
+            ) {
+                Text(
+                    "Continue with Google",
+                    color = PlugDark,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+
+            Spacer(modifier = Modifier.height(20.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    "Don't have an account?",
+                    color = PlugMuted
+                )
+
+                TextButton(onClick = onSignUp) {
+                    Text(
+                        "Create one",
+                        color = PlugBlue,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(30.dp))
+    }
+}
+
+@Composable
+private fun SignUpScreen(
+    onSignIn: () -> Unit,
+    onSignedUp: () -> Unit
+) {
+    val auth = remember { FirebaseAuth.getInstance() }
+
+    var email by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var confirmPassword by remember { mutableStateOf("") }
+    var message by remember { mutableStateOf("") }
+    var loading by remember { mutableStateOf(false) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(24.dp)
+            .verticalScroll(androidx.compose.foundation.rememberScrollState()),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Spacer(modifier = Modifier.height(45.dp))
+
+        BrandHeader()
+
+        Spacer(modifier = Modifier.height(35.dp))
+
+        Text(
+            text = "Create your account",
+            fontSize = 27.sp,
+            fontWeight = FontWeight.Bold,
+            color = PlugDark
+        )
+
+        Spacer(modifier = Modifier.height(6.dp))
+
+        Text(
+            text = "Join your campus marketplace.",
+            color = PlugMuted
+        )
+
+        Spacer(modifier = Modifier.height(28.dp))
+
+        CampusTextField(
+            value = email,
+            onValueChange = {
+                email = it
+                message = ""
+            },
+            label = "Email",
+            placeholder = "you@example.com",
+            keyboardType = KeyboardType.Email
+        )
+
+        Spacer(modifier = Modifier.height(14.dp))
+
+        CampusTextField(
+            value = password,
+            onValueChange = {
+                password = it
+                message = ""
+            },
+            label = "Password",
+            placeholder = "At least 6 characters",
+            password = true,
+            keyboardType = KeyboardType.Password
+        )
+
+        Spacer(modifier = Modifier.height(14.dp))
+
+        CampusTextField(
+            value = confirmPassword,
+            onValueChange = {
+                confirmPassword = it
+                message = ""
+            },
+            label = "Confirm password",
+            placeholder = "Enter password again",
+            password = true,
+            keyboardType = KeyboardType.Password
+        )
+
+        Spacer(modifier = Modifier.height(18.dp))
+
+        if (message.isNotEmpty()) {
+            Text(
+                text = message,
+                color = MaterialTheme.colorScheme.error,
+                fontSize = 14.sp
+            )
+
+            Spacer(modifier = Modifier.height(12.dp))
+        }
+
+        Button(
+            onClick = {
+                when {
+                    !Patterns.EMAIL_ADDRESS.matcher(email).matches() ->
+                        message = "Enter a valid email address."
+
+                    password.length < 6 ->
+                        message = "Password must be at least 6 characters."
+
+                    password != confirmPassword ->
+                        message = "Passwords do not match."
+
+                    else -> {
+                        loading = true
+                        message = ""
+
+                        auth.createUserWithEmailAndPassword(
+                            email.trim(),
+                            password
+                        ).addOnCompleteListener { task ->
+                            loading = false
+
+                            if (task.isSuccessful) {
+                                onSignedUp()
+                            } else {
+                                message =
+                                    task.exception?.localizedMessage
+                                        ?: "Account creation failed."
+                            }
+                        }
+                    }
+                }
+            },
+            enabled = !loading,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(56.dp),
+            shape = RoundedCornerShape(15.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = PlugBlue
+            )
+        ) {
+            Text(
+                if (loading) "Creating account..." else "Create account",
+                fontWeight = FontWeight.Bold
+            )
+        }
+
+        Spacer(modifier = Modifier.height(18.dp))
+
+        TextButton(onClick = onSignIn) {
+            Text(
+                "Already have an account? Sign in",
+                color = PlugBlue,
+                fontWeight = FontWeight.Bold
+            )
+        }
+    }
+}
+
+@Composable
+private fun ForgotPasswordScreen(
+    onBack: () -> Unit
+) {
+    val auth = remember { FirebaseAuth.getInstance() }
+
+    var email by remember { mutableStateOf("") }
+    var message by remember { mutableStateOf("") }
+    var loading by remember { mutableStateOf(false) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Spacer(modifier = Modifier.height(50.dp))
+
+        BrandHeader()
+
+        Spacer(modifier = Modifier.height(40.dp))
+
+        Text(
+            text = "Reset your password",
+            fontSize = 27.sp,
+            fontWeight = FontWeight.Bold,
+            color = PlugDark
+        )
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        Text(
+            text = "We'll send a password reset link to your email.",
+            color = PlugMuted
+        )
+
+        Spacer(modifier = Modifier.height(28.dp))
+
+        CampusTextField(
+            value = email,
+            onValueChange = {
+                email = it
+                message = ""
+            },
+            label = "Email",
+            placeholder = "you@example.com",
+            keyboardType = KeyboardType.Email
+        )
+
+        Spacer(modifier = Modifier.height(18.dp))
+
+        if (message.isNotEmpty()) {
+            Text(
+                text = message,
+                color = PlugBlue,
+                fontSize = 14.sp
+            )
+
+            Spacer(modifier = Modifier.height(12.dp))
+        }
+
+        Button(
+            onClick = {
+                if (!Patterns.EMAIL_ADDRESS.matcher(email).matches()) {
+                    message = "Enter a valid email address."
+                    return@Button
+                }
+
+                loading = true
+                message = ""
+
+                auth.sendPasswordResetEmail(email.trim())
+                    .addOnCompleteListener { task ->
+                        loading = false
+
+                        message =
+                            if (task.isSuccessful) {
+                                "Reset link sent. Check your email."
+                            } else {
+                                task.exception?.localizedMessage
+                                    ?: "Unable to send reset email."
+                            }
+                    }
+            },
+            enabled = !loading,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(56.dp),
+            shape = RoundedCornerShape(15.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = PlugBlue
+            )
+        ) {
+            Text(
+                if (loading) "Sending..." else "Send reset link",
+                fontWeight = FontWeight.Bold
+            )
+        }
+
+        Spacer(modifier = Modifier.height(15.dp))
+
+        TextButton(onClick = onBack) {
+            Text(
+                "Back to sign in",
+                color = PlugBlue,
+                fontWeight = FontWeight.Bold
+            )
+        }
+    }
+}
+
+@Composable
+private fun HomeScreen(
+    onLogout: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        CampusLogo()
+
+        Spacer(modifier = Modifier.height(20.dp))
+
+        Text(
+            text = "Welcome to Campus Plug 🎉",
+            fontSize = 25.sp,
+            fontWeight = FontWeight.Bold,
+            color = PlugDark
+        )
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        Text(
+            text = "You're successfully signed in.",
+            color = PlugMuted
+        )
+
+        Spacer(modifier = Modifier.height(30.dp))
+
+        Button(
+            onClick = onLogout,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(54.dp),
+            shape = RoundedCornerShape(15.dp)
+        ) {
+            Text(
+                "Sign out",
+                fontWeight = FontWeight.Bold
+            )
+        }
+    }
+}

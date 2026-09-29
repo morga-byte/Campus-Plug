@@ -1,0 +1,47 @@
+{
+  "project_info": {
+    "project_number": "590432141751",
+    "project_id": "campus-plug-f6997",
+    "storage_bucket": "campus-plug-f6997.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:590432141751:android:ea3f6394ae473a1b786832",
+        "android_client_info": {
+          "package_name": "com.campusplug.app"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "590432141751-sags5isaq7asg8unphn5sp9qj1cvkhap.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.campusplug.app",
+            "certificate_hash": "7c5e4c8184ed840efe36203422e64a35aea2c33e"
+          }
+        },
+        {
+          "client_id": "590432141751-bakhkcpoori36qf9fmafosk5acl8htok.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDyLlxfw3irDlcZ0Qml3T_lT7XNZWoLS8Q"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "590432141751-bakhkcpoori36qf9fmafosk5acl8htok.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
