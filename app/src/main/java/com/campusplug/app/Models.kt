@@ -11,8 +11,16 @@ data class Listing(
     val location: String,
     val sellerId: String,
     val sellerName: String,
-    val createdAt: Long
+    val status: String,
+    val createdAt: Long,
+    val imageUrls: List<String> = emptyList(),
+    val featured: Boolean = false,
+    val featuredUntil: Long = 0L
 )
+
+/** Featured, and not past its end date (no end date means it stays featured). */
+val Listing.isFeatured: Boolean
+    get() = featured && (featuredUntil == 0L || featuredUntil > System.currentTimeMillis())
 
 data class Conversation(
     val id: String,
@@ -23,12 +31,14 @@ data class Conversation(
     val buyerId: String,
     val buyerName: String,
     val lastMessage: String = "",
+    val lastSenderId: String = "",
     val lastMessageAt: Long = 0L
 ) {
     fun otherName(myUid: String) = if (myUid == sellerId) buyerName else sellerName
+    fun otherId(myUid: String) = if (myUid == sellerId) buyerId else sellerId
 }
 
-data class ChatMessage(val id: String, val senderId: String, val text: String)
+data class ChatMessage(val id: String, val senderId: String, val text: String, val createdAt: Long)
 
 val CATEGORIES = listOf(
     "Electronics", "Phones", "Clothes & Shoes", "Books & Notes", "Gaming",
@@ -71,7 +81,11 @@ fun DocumentSnapshot.toListing() = Listing(
     location = getString("location") ?: "",
     sellerId = getString("sellerId") ?: "",
     sellerName = getString("sellerName") ?: "Student",
-    createdAt = millis("createdAt")
+    status = getString("status") ?: "active",
+    createdAt = millis("createdAt"),
+    imageUrls = (get("imageUrls") as? List<*>)?.filterIsInstance<String>() ?: emptyList(),
+    featured = getBoolean("featured") ?: false,
+    featuredUntil = try { millis("featuredUntil") } catch (e: Exception) { 0L }
 )
 
 fun DocumentSnapshot.toConversation() = Conversation(
@@ -83,5 +97,6 @@ fun DocumentSnapshot.toConversation() = Conversation(
     buyerId = getString("buyerId") ?: "",
     buyerName = getString("buyerName") ?: "Student",
     lastMessage = getString("lastMessage") ?: "",
+    lastSenderId = getString("lastSenderId") ?: "",
     lastMessageAt = millis("lastMessageAt")
 )
