@@ -18,6 +18,7 @@ suspend fun <T> Task<T>.awaitTask(): T = suspendCancellableCoroutine { cont ->
  * Safe to run twice: if it stops half way (for example, no internet), run it again.
  */
 suspend fun deleteAccountData(db: FirebaseFirestore, user: FirebaseUser) {
+    AppState.deleting = true
     val uid = user.uid
 
     // 1. Listings. Keep a purge record of the photo links first, so the photos
@@ -48,7 +49,11 @@ suspend fun deleteAccountData(db: FirebaseFirestore, user: FirebaseUser) {
         c.reference.update(changes).awaitTask()
     }
 
-    // 3. Block list and profile.
+    // 3. Ratings this person gave.
+    val given = db.collection("ratings").whereEqualTo("raterId", uid).get().awaitTask()
+    for (r in given.documents) r.reference.delete().awaitTask()
+
+    // 4. Block list and profile.
     val blocked = db.collection("users").document(uid).collection("blocked").get().awaitTask()
     for (b in blocked.documents) b.reference.delete().awaitTask()
     db.collection("users").document(uid).delete().awaitTask()

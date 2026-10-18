@@ -27,7 +27,7 @@ fun CampusScreen(onPick: (String) -> Unit) {
     var search by remember { mutableStateOf("") }
     val filtered = CAMPUSES.filter { it.contains(search, ignoreCase = true) }
 
-    Surface(modifier = Modifier.fillMaxSize(), color = Background) {
+    Surface(modifier = Modifier.fillMaxSize().glassBackdrop(), color = androidx.compose.ui.graphics.Color.Transparent) {
         Column(
             Modifier
                 .fillMaxSize()

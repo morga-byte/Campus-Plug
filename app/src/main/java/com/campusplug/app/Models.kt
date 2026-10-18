@@ -15,12 +15,24 @@ data class Listing(
     val createdAt: Long,
     val imageUrls: List<String> = emptyList(),
     val featured: Boolean = false,
-    val featuredUntil: Long = 0L
+    val featuredUntil: Long = 0L,
+    val sellerCampus: String = "",
+    val quantity: Int = 1
 )
 
 /** Featured, and not past its end date (no end date means it stays featured). */
 val Listing.isFeatured: Boolean
     get() = featured && (featuredUntil == 0L || featuredUntil > System.currentTimeMillis())
+
+/** Categories where counting makes no sense (you can't have "5 haircuts in stock"), so no stock number is asked for or shown. */
+val NO_STOCK_CATEGORIES = setOf("Services")
+
+val Listing.hasStock: Boolean
+    get() = category !in NO_STOCK_CATEGORIES
+
+/** Rooms are "available", goods are "in stock". */
+fun stockLabel(category: String, n: Int): String =
+    if (category == "Accommodation") "$n available" else "$n in stock"
 
 data class Conversation(
     val id: String,
@@ -32,13 +44,18 @@ data class Conversation(
     val buyerName: String,
     val lastMessage: String = "",
     val lastSenderId: String = "",
-    val lastMessageAt: Long = 0L
+    val lastMessageAt: Long = 0L,
+    val lastReadAt: Long = 0L
 ) {
+    fun isUnread(me: String): Boolean =
+        lastMessage.isNotBlank() && lastSenderId.isNotBlank() && lastSenderId != me && lastMessageAt > lastReadAt
     fun otherName(myUid: String) = if (myUid == sellerId) buyerName else sellerName
     fun otherId(myUid: String) = if (myUid == sellerId) buyerId else sellerId
 }
 
 data class ChatMessage(val id: String, val senderId: String, val text: String, val createdAt: Long)
+
+val SPOTS = listOf("Main gate", "Library", "Cafeteria", "Student centre")
 
 val CATEGORIES = listOf(
     "Electronics", "Phones", "Clothes & Shoes", "Books & Notes", "Gaming",
@@ -85,10 +102,12 @@ fun DocumentSnapshot.toListing() = Listing(
     createdAt = millis("createdAt"),
     imageUrls = (get("imageUrls") as? List<*>)?.filterIsInstance<String>() ?: emptyList(),
     featured = getBoolean("featured") ?: false,
-    featuredUntil = try { millis("featuredUntil") } catch (e: Exception) { 0L }
+    featuredUntil = try { millis("featuredUntil") } catch (e: Exception) { 0L },
+    sellerCampus = getString("sellerUniversityId") ?: "",
+    quantity = (getLong("quantity") ?: 1L).toInt()
 )
 
-fun DocumentSnapshot.toConversation() = Conversation(
+fun DocumentSnapshot.toConversation(myUid: String = "") = Conversation(
     id = id,
     listingId = getString("listingId") ?: "",
     listingTitle = getString("listingTitle") ?: "",
@@ -98,5 +117,6 @@ fun DocumentSnapshot.toConversation() = Conversation(
     buyerName = getString("buyerName") ?: "Student",
     lastMessage = getString("lastMessage") ?: "",
     lastSenderId = getString("lastSenderId") ?: "",
-    lastMessageAt = millis("lastMessageAt")
+    lastMessageAt = millis("lastMessageAt"),
+    lastReadAt = if (myUid.isBlank()) 0L else try { millis("reads.$myUid") } catch (e: Exception) { 0L }
 )

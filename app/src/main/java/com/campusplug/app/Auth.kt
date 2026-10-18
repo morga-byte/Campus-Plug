@@ -43,7 +43,7 @@ import kotlinx.coroutines.launch
 fun CampusPlugAuth(auth: FirebaseAuth, onSuccess: () -> Unit) {
     var createAccount by remember { mutableStateOf(false) }
 
-    Surface(modifier = Modifier.fillMaxSize(), color = Background) {
+    Surface(modifier = Modifier.fillMaxSize().glassBackdrop(), color = androidx.compose.ui.graphics.Color.Transparent) {
         AnimatedContent(
             targetState = createAccount,
             transitionSpec = { fadeIn() togetherWith fadeOut() },
@@ -109,6 +109,10 @@ private fun AuthForm(
         }
         task
             .addOnSuccessListener {
+                if (createAccount) {
+                    auth.currentUser?.sendEmailVerification()
+                    toast("Check your email to verify your address.")
+                }
                 loading = false
                 onSuccess()
             }

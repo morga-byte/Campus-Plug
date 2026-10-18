@@ -33,6 +33,7 @@ fun submitReport(
         "listingId" to listing.id,
         "listingTitle" to listing.title,
         "sellerId" to listing.sellerId,
+        "sellerName" to listing.sellerName,
         "reporterId" to reporterId,
         "reason" to reason,
         "createdAt" to FieldValue.serverTimestamp()

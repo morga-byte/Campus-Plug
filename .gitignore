@@ -8,3 +8,6 @@ local.properties
 *.apk
 *.aab
 .kotlin/
+
+# Local Kotlin backup files
+*.kt.bak*

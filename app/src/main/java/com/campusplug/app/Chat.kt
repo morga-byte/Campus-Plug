@@ -1,19 +1,12 @@
 package com.campusplug.app
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Send
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -21,6 +14,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -62,99 +56,103 @@ fun startConversation(
         .addOnFailureListener { onError(it.message ?: "Couldn't open the chat. Try again.") }
 }
 
-private fun hm(ms: Long): String =
-    if (ms <= 0L) "" else java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date(ms))
-
 @Composable
-fun InboxScreen(me: FirebaseUser, blockedIds: Set<String>, onOpen: (Conversation) -> Unit) {
+fun rememberConversations(myUid: String): ConvoState {
     val db = remember { FirebaseFirestore.getInstance() }
-    var convos by remember { mutableStateOf(emptyList<Conversation>()) }
-    var error by remember { mutableStateOf<String?>(null) }
-
-    DisposableEffect(me.uid) {
+    var state by remember(myUid) { mutableStateOf(ConvoState(emptyList(), false, null)) }
+    DisposableEffect(myUid) {
         val reg = db.collection("conversations")
-            .whereArrayContains("participants", me.uid)
+            .whereArrayContains("participants", myUid)
             .addSnapshotListener { snap, e ->
                 if (e != null) {
-                    error = e.message
+                    state = ConvoState(state.items, state.synced, e.message)
                     return@addSnapshotListener
                 }
-                convos = snap?.documents.orEmpty()
-                    .map { it.toConversation() }
+                val items = snap?.documents.orEmpty()
+                    .map { it.toConversation(myUid) }
                     .filter { it.lastMessage.isNotBlank() }
                     .sortedByDescending { it.lastMessageAt }
+                state = ConvoState(items, snap?.metadata?.isFromCache == false, null)
             }
         onDispose { reg.remove() }
     }
+    return state
+}
 
-    Column(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
-        Spacer(Modifier.height(16.dp))
-        Text("Messages", fontSize = 26.sp, fontWeight = FontWeight.Bold, color = TextPrimary, letterSpacing = (-0.4).sp)
-        Spacer(Modifier.height(14.dp))
-        if (error != null) Text(error!!, color = Danger, fontSize = 13.sp)
+class ConvoState(val items: List<Conversation>, val synced: Boolean, val error: String?)
 
-        val visible = convos.filter { it.otherId(me.uid) !in blockedIds }
+@Composable
+fun InboxScreen(
+    me: FirebaseUser,
+    convos: List<Conversation>,
+    error: String?,
+    blockedIds: Set<String>,
+    onOpen: (Conversation) -> Unit
+) {
+    val visible = convos.filter { it.otherId(me.uid) !in blockedIds }
 
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 130.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        item { Text("Chats", fontSize = 26.sp, fontWeight = FontWeight.ExtraBold, color = TextPrimary) }
+        if (error != null) item { ErrorNote(error) }
         if (visible.isEmpty()) {
-            Column(
-                Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(top = 48.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Text("💬", fontSize = 44.sp)
-                Spacer(Modifier.height(12.dp))
-                Text("No messages yet", fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    "Open a listing and tap Message seller to start a chat.",
-                    color = TextSecondary,
-                    fontSize = 14.sp
-                )
+            item {
+                Column(
+                    Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(top = 40.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text("💬", fontSize = 54.sp)
+                    Spacer(Modifier.height(8.dp))
+                    Text("No chats yet", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = TextPrimary)
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "Open a listing and tap Message seller.",
+                        color = TextSecondary,
+                        fontSize = 14.sp,
+                        textAlign = TextAlign.Center
+                    )
+                }
             }
-        } else {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 16.dp)) {
-                items(visible, key = { it.id }) { c ->
-                    val shape = RoundedCornerShape(16.dp)
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .clip(shape)
-                            .background(Surface1)
-                            .border(1.dp, GlassBorder, shape)
-                            .clickable { onOpen(c) }
-                            .padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Avatar(c.otherName(me.uid), 48.dp)
-                        Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(1f)) {
-                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    c.otherName(me.uid),
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = TextPrimary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                Text(timeAgo(c.lastMessageAt), fontSize = 11.sp, color = TextSecondary)
-                            }
-                            Text(
-                                c.listingTitle,
-                                fontSize = 12.sp,
-                                color = PurpleLight,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Spacer(Modifier.height(2.dp))
-                            Text(
-                                (if (c.lastSenderId == me.uid) "You: " else "") + c.lastMessage,
-                                fontSize = 14.sp,
-                                color = TextSecondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
+        }
+        items(visible, key = { it.id }) { c ->
+            val unread = c.isUnread(me.uid)
+            ListRow(onClick = { onOpen(c) }) {
+                Avatar(c.otherName(me.uid), 56.dp)
+                Column(Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Text(
+                            c.otherName(me.uid),
+                            modifier = Modifier.weight(1f, fill = false),
+                            fontWeight = if (unread) FontWeight.ExtraBold else FontWeight.Bold,
+                            fontSize = 15.sp,
+                            color = TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (c.otherId(me.uid) in LocalVerified.current) VerifiedMark(markSize = 15.dp)
                     }
+                    Text(
+                        c.listingTitle,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Purple,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        (if (c.lastSenderId == me.uid) "You: " else "") + c.lastMessage,
+                        fontSize = 13.sp,
+                        fontWeight = if (unread) FontWeight.Bold else FontWeight.Normal,
+                        color = if (unread) TextPrimary else TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (unread) {
+                    Box(Modifier.size(12.dp).clip(CircleShape).background(Purple))
                 }
             }
         }
@@ -167,7 +165,6 @@ fun ChatScreen(convo: Conversation, me: FirebaseUser, onBack: () -> Unit, onBloc
     val convoRef = remember(convo.id) { db.collection("conversations").document(convo.id) }
     var messages by remember { mutableStateOf(emptyList<ChatMessage>()) }
     var text by remember { mutableStateOf("") }
-    var error by remember { mutableStateOf<String?>(null) }
     val listState = rememberLazyListState()
     val other = convo.otherName(me.uid)
     var menuOpen by remember { mutableStateOf(false) }
@@ -178,7 +175,7 @@ fun ChatScreen(convo: Conversation, me: FirebaseUser, onBack: () -> Unit, onBloc
             .orderBy("createdAt")
             .addSnapshotListener { snap, e ->
                 if (e != null) {
-                    error = e.message
+                    toast(e.message ?: "Couldn't load the chat.")
                     return@addSnapshotListener
                 }
                 messages = snap?.documents.orEmpty().map {
@@ -193,9 +190,13 @@ fun ChatScreen(convo: Conversation, me: FirebaseUser, onBack: () -> Unit, onBloc
         onDispose { reg.remove() }
     }
 
-    // Item 0 is the safety note, so the newest message sits at index messages.size.
     LaunchedEffect(messages.size) {
-        if (messages.isNotEmpty()) listState.animateScrollToItem(messages.size)
+        if (messages.isNotEmpty()) listState.animateScrollToItem(messages.size - 1)
+    }
+
+    // Opening the chat (and each new message while it is open) marks it as read.
+    LaunchedEffect(convo.id, messages.size) {
+        convoRef.update("reads.${me.uid}", FieldValue.serverTimestamp())
     }
 
     fun send() {
@@ -221,7 +222,7 @@ fun ChatScreen(convo: Conversation, me: FirebaseUser, onBack: () -> Unit, onBloc
                 )
             )
             .commit()
-            .addOnFailureListener { error = it.message ?: "Message not sent. Try again." }
+            .addOnFailureListener { toast(it.message ?: "Message not sent. Try again.") }
     }
 
     if (confirmBlock) {
@@ -233,37 +234,34 @@ fun ChatScreen(convo: Conversation, me: FirebaseUser, onBack: () -> Unit, onBloc
             dismissButton = { TextButton(onClick = { confirmBlock = false }) { Text("Cancel") } },
             title = { Text("Block $other?") },
             text = { Text("You won't see their listings or messages. You can unblock them in Account.") },
-            containerColor = Surface2
+            containerColor = Surface1
         )
     }
 
-    Column(Modifier.fillMaxSize().navigationBarsPadding().imePadding()) {
+    Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
         Row(
-            Modifier.fillMaxWidth().background(Surface1).padding(horizontal = 12.dp, vertical = 10.dp),
+            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(
-                Modifier.size(40.dp).clip(CircleShape).clickable(onClick = onBack),
-                contentAlignment = Alignment.Center
-            ) { Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = TextPrimary) }
-            Spacer(Modifier.width(6.dp))
-            Avatar(other, 40.dp)
-            Spacer(Modifier.width(12.dp))
+            EmojiCircle("←", "Back", onBack)
+            Avatar(other, 44.dp)
             Column(Modifier.weight(1f)) {
-                Text(other, fontWeight = FontWeight.SemiBold, color = TextPrimary)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Text(other, modifier = Modifier.weight(1f, fill = false), fontWeight = FontWeight.Bold, fontSize = 16.sp, color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (convo.otherId(me.uid) in LocalVerified.current) VerifiedMark()
+                }
                 Text(
                     convo.listingTitle,
                     fontSize = 12.sp,
-                    color = PurpleLight,
+                    fontWeight = FontWeight.SemiBold,
+                    color = TextSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
             Box {
-                Box(
-                    Modifier.size(40.dp).clip(CircleShape).clickable { menuOpen = true },
-                    contentAlignment = Alignment.Center
-                ) { Icon(Icons.Default.MoreVert, contentDescription = "More", tint = TextPrimary) }
+                EmojiCircle("⋮", "More", { menuOpen = true })
                 DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                     DropdownMenuItem(
                         text = { Text("Block $other", color = Danger) },
@@ -273,61 +271,46 @@ fun ChatScreen(convo: Conversation, me: FirebaseUser, onBack: () -> Unit, onBloc
             }
         }
 
+        SafeBanner("Meet in a public place on campus.", Modifier.padding(horizontal = 14.dp))
+
         LazyColumn(
             state = listState,
             modifier = Modifier.weight(1f).fillMaxWidth(),
             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            item {
+            items(messages, key = { it.id }) { m ->
+                val mine = m.senderId == me.uid
                 Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(Surface2)
-                        .padding(12.dp),
-                    verticalAlignment = Alignment.Top
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start
                 ) {
-                    Icon(Icons.Default.Info, contentDescription = null, tint = Amber, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(8.dp))
+                    val shape = RoundedCornerShape(
+                        topStart = 20.dp, topEnd = 20.dp,
+                        bottomStart = if (mine) 20.dp else 6.dp,
+                        bottomEnd = if (mine) 6.dp else 20.dp
+                    )
                     Text(
-                        "Meet in a public place on campus. Pay only after you've checked the item.",
-                        color = TextSecondary,
-                        fontSize = 12.sp,
-                        lineHeight = 17.sp
+                        m.text,
+                        color = if (mine) Color.White else TextPrimary,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Medium,
+                        lineHeight = 21.sp,
+                        modifier = Modifier
+                            .widthIn(max = 290.dp)
+                            .then(
+                                if (mine) Modifier.clip(shape).background(BrandBrush)
+                                else Modifier.card(shape, shadow = false)
+                            )
+                            .padding(horizontal = 14.dp, vertical = 11.dp)
                     )
                 }
             }
-            items(messages, key = { it.id }) { m ->
-                val mine = m.senderId == me.uid
-                Column(Modifier.fillMaxWidth(), horizontalAlignment = if (mine) Alignment.End else Alignment.Start) {
-                    Box(
-                        Modifier
-                            .widthIn(max = 290.dp)
-                            .clip(
-                                RoundedCornerShape(
-                                    topStart = 18.dp, topEnd = 18.dp,
-                                    bottomStart = if (mine) 18.dp else 4.dp,
-                                    bottomEnd = if (mine) 4.dp else 18.dp
-                                )
-                            )
-                            .background(if (mine) Purple else Surface2)
-                            .padding(horizontal = 14.dp, vertical = 9.dp)
-                    ) { Text(m.text, color = Color.White, fontSize = 15.sp) }
-                    val t = hm(m.createdAt)
-                    if (t.isNotEmpty()) {
-                        Text(t, fontSize = 10.sp, color = TextSecondary, modifier = Modifier.padding(top = 2.dp, start = 4.dp, end = 4.dp))
-                    }
-                }
-            }
-        }
-
-        if (error != null) {
-            Text(error!!, color = Danger, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
         }
 
         Row(
-            Modifier.fillMaxWidth().background(Surface1).padding(horizontal = 12.dp, vertical = 10.dp),
+            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.Bottom
         ) {
             OutlinedTextField(
@@ -335,20 +318,19 @@ fun ChatScreen(convo: Conversation, me: FirebaseUser, onBack: () -> Unit, onBloc
                 onValueChange = { text = it },
                 modifier = Modifier.weight(1f),
                 placeholder = { Text("Message") },
-                shape = RoundedCornerShape(24.dp),
+                shape = RoundedCornerShape(20.dp),
                 maxLines = 4,
                 colors = fieldColors()
             )
-            Spacer(Modifier.width(8.dp))
             Box(
                 Modifier
                     .size(52.dp)
+                    .pressScale({ send() }, 0.9f)
                     .clip(CircleShape)
-                    .background(if (text.isNotBlank()) Purple else Surface2)
-                    .clickable(enabled = text.isNotBlank()) { send() },
+                    .background(BrandBrush),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.Default.Send, contentDescription = "Send", tint = Color.White)
+                Text("➤", color = Color.White, fontSize = 20.sp)
             }
         }
     }

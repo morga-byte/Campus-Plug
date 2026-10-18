@@ -1,0 +1,111 @@
+package com.campusplug.app
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.firestore.FieldPath
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.SetOptions
+
+/** Saved listing ids live in the user's own profile document, so no new rules are needed. */
+@Composable
+fun rememberFavorites(uid: String): Set<String> {
+    val db = remember { FirebaseFirestore.getInstance() }
+    var ids by remember(uid) { mutableStateOf(emptySet<String>()) }
+    DisposableEffect(uid) {
+        val reg = db.collection("users").document(uid).addSnapshotListener { snap, e ->
+            if (e != null) return@addSnapshotListener
+            ids = (snap?.get("favorites") as? List<*>)?.filterIsInstance<String>()?.toSet() ?: emptySet()
+        }
+        onDispose { reg.remove() }
+    }
+    return ids
+}
+
+fun setFavorite(db: FirebaseFirestore, uid: String, listingId: String, save: Boolean) {
+    val change = if (save) FieldValue.arrayUnion(listingId) else FieldValue.arrayRemove(listingId)
+    db.collection("users").document(uid)
+        .set(hashMapOf<String, Any>("favorites" to change), SetOptions.merge())
+}
+
+@Composable
+fun SavedScreen(
+    me: FirebaseUser,
+    favoriteIds: Set<String>,
+    blockedIds: Set<String>,
+    onOpen: (Listing) -> Unit,
+    onToggleFavorite: (Listing) -> Unit
+) {
+    val db = remember { FirebaseFirestore.getInstance() }
+    var items by remember { mutableStateOf(emptyList<Listing>()) }
+
+    LaunchedEffect(favoriteIds) {
+        val out = mutableListOf<Listing>()
+        for (chunk in favoriteIds.toList().chunked(10)) {
+            try {
+                val snap = db.collection("listings").whereIn(FieldPath.documentId(), chunk).get().awaitTask()
+                out.addAll(snap.documents.map { it.toListing() })
+            } catch (e: Exception) {
+                // Skip a batch that fails; the rest still show.
+            }
+        }
+        items = out
+            .filter { it.status != "sold" && it.status != "removed" && it.sellerId !in blockedIds }
+            .sortedByDescending { it.createdAt }
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 130.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        item {
+            Text("Saved", fontSize = 26.sp, fontWeight = FontWeight.ExtraBold, color = TextPrimary)
+        }
+        if (items.isEmpty()) {
+            item {
+                Column(
+                    Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(top = 40.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text("🤍", fontSize = 54.sp)
+                    Spacer(Modifier.height(8.dp))
+                    Text("Nothing saved yet", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = TextPrimary)
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "Tap the heart on a listing to keep it here.",
+                        color = TextSecondary,
+                        fontSize = 14.sp,
+                        textAlign = TextAlign.Center
+                    )
+                }
+            }
+        } else {
+            items(items.chunked(2), key = { it.first().id }) { pair ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    pair.forEach { l ->
+                        ListingTile(
+                            l = l,
+                            mine = l.sellerId == me.uid,
+                            modifier = Modifier.weight(1f),
+                            favorite = l.id in favoriteIds,
+                            onToggleFavorite = { onToggleFavorite(l) },
+                            onClick = { onOpen(l) }
+                        )
+                    }
+                    if (pair.size == 1) Spacer(Modifier.weight(1f))
+                }
+            }
+        }
+    }
+}
