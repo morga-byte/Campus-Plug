@@ -28,6 +28,19 @@ class PushService : FirebaseMessagingService() {
 
     override fun onMessageReceived(message: RemoteMessage) {
         val data = message.data
+        if (data["type"] == "price") {
+            val owner = data["to"]
+            if (owner == null || owner != FirebaseAuth.getInstance().currentUser?.uid) return
+            if (AppState.foreground) return
+            val lid = data["listingId"] ?: return
+            showPriceDropNotification(
+                applicationContext,
+                lid,
+                data["title"] ?: "Price drop",
+                data["body"] ?: ""
+            )
+            return
+        }
         val convoId = data["cid"] ?: return
         // Only show it if the person this message is for is the one signed in on this phone.
         // Without this, a logged-out phone (or someone else's login) would still show their chats.

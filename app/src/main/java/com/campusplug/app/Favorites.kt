@@ -1,14 +1,20 @@
 package com.campusplug.app
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.google.firebase.auth.FirebaseUser
@@ -60,7 +66,7 @@ fun SavedScreen(
             }
         }
         items = out
-            .filter { it.status != "sold" && it.status != "removed" && it.sellerId !in blockedIds }
+            .filter { it.status != "sold" && it.status != "removed" && !it.paused && it.sellerId !in blockedIds }
             .sortedByDescending { it.createdAt }
     }
 
@@ -91,21 +97,43 @@ fun SavedScreen(
                 }
             }
         } else {
-            items(items.chunked(2), key = { it.first().id }) { pair ->
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                    pair.forEach { l ->
-                        ListingTile(
-                            l = l,
-                            mine = l.sellerId == me.uid,
-                            modifier = Modifier.weight(1f),
-                            favorite = l.id in favoriteIds,
-                            onToggleFavorite = { onToggleFavorite(l) },
-                            onClick = { onOpen(l) }
-                        )
-                    }
-                    if (pair.size == 1) Spacer(Modifier.weight(1f))
-                }
+            items(items, key = { it.id }) { l ->
+                SavedRow(l, l.id in favoriteIds, { onToggleFavorite(l) }, { onOpen(l) })
             }
+        }
+    }
+}
+
+@Composable
+private fun SavedRow(l: Listing, favorite: Boolean, onToggle: () -> Unit, onOpen: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().pressScale(onOpen, 0.98f).card(RoundedCornerShape(22.dp)).padding(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        ListingImage(l, Modifier.size(82.dp).clip(RoundedCornerShape(16.dp)), 30.sp)
+        Column(Modifier.weight(1f)) {
+            Text(l.title, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(formatPrice(l.price), fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, color = Purple, maxLines = 1)
+            Row(Modifier.padding(top = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("\uD83D\uDCCD", fontSize = 11.sp)
+                Spacer(Modifier.width(4.dp))
+                Text(l.sellerCampus.ifBlank { l.location }, fontSize = 12.sp, color = TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        Column(
+            Modifier.height(82.dp),
+            horizontalAlignment = Alignment.End,
+            verticalArrangement = Arrangement.SpaceBetween
+        ) {
+            HeartBadge(favorite, onToggle, Modifier, 32.dp)
+            Text(
+                "View",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color.White,
+                modifier = Modifier.clip(CircleShape).background(Purple).padding(horizontal = 14.dp, vertical = 6.dp)
+            )
         }
     }
 }

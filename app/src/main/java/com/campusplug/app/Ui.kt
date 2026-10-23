@@ -44,7 +44,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 
-const val BUILD_LABEL = "UI build 26"
+const val BUILD_LABEL = "UI build 60"
 
 // ---------- Theme: cream and lavender glass, orange accent, with dark mode ----------
 
@@ -59,27 +59,32 @@ fun toggleDark(context: Context) {
 
 private fun pick(light: Long, dark: Long): Color = if (CpDark.enabled) Color(dark) else Color(light)
 
-val Background: Color get() = pick(0xFFFFF4EA, 0xFF1C1319)
-val BgLavender: Color get() = pick(0xFFEFE6FA, 0xFF17142A)
-val BgTint: Color get() = pick(0xFFFFE6D3, 0xFF4A2A1A)
-val CardBg: Color get() = if (CpDark.enabled) Color(0xD92C202C) else Color(0xD1FFFFFF)
-val Surface1: Color get() = pick(0xFFFFFFFF, 0xFF2C202C)
-val Surface2: Color get() = pick(0xFFF6EFEA, 0xFF3A2B3A)
+val Background: Color get() = pick(0xFFFFF8F2, 0xFF140C18)
+val BgLavender: Color get() = pick(0xFFFFF8F2, 0xFF1C1319)
+val BgTint: Color get() = pick(0xFFFFF8F2, 0xFF1C1319)
+val CardBg: Color get() = if (CpDark.enabled) Color(0x17FFFFFF) else Color(0x99FFFFFF)
+val GlassEdgeTop: Color get() = if (CpDark.enabled) Color(0x4DFFFFFF) else Color(0xE6FFFFFF)
+val GlassEdgeBottom: Color get() = if (CpDark.enabled) Color(0x0FFFFFFF) else Color(0x33FFFFFF)
+/** Bright orange for button and Sell-button surfaces. Text on it is dark ink, never white. */
+val BrandBright = Brush.verticalGradient(listOf(Color(0xFFFF9A55), Color(0xFFFF6A13)))
+val OnBrand = Color(0xFF1D1521)
+val Surface1: Color get() = pick(0xFFFFFFFF, 0xFF241A2B)
+val Surface2: Color get() = pick(0xFFF6EFEA, 0xFF2F2338)
 val CardBackground: Color get() = Surface1
-val Purple = Color(0xFFFF6A13)
-val Purple2 = Color(0xFFFF8F45)
+val Purple: Color get() = pick(0xFFC2410C, 0xFFFF8F45)
+val Purple2 = Color(0xFFD9480F)
 val PurpleLight: Color get() = pick(0xFFC2410C, 0xFFFF8F45)
 val Amber = Color(0xFFF59E0B)
 val AmberInk = Color(0xFF231A00)
 val TextPrimary: Color get() = pick(0xFF1D1521, 0xFFFBF4F0)
-val TextSecondary: Color get() = pick(0xFF5C5266, 0xFFC4B8CC)
-val Border: Color get() = if (CpDark.enabled) Color(0x1FFFFFFF) else Color(0x1A3C1E14)
+val TextSecondary: Color get() = pick(0xFF6B6070, 0xFFC4B8CC)
+val Border: Color get() = if (CpDark.enabled) Color(0x29FFFFFF) else Color(0x1A3C1E14)
 val GlassBorder: Color get() = Border
 val GlassFill: Color get() = CardBg
 val Danger = Color(0xFFC81E4B)
 val HeartRed = Color(0xFFE11D48)
-val ShadowTint: Color get() = if (CpDark.enabled) Color(0x66000000) else Color(0x33783C14)
-val BrandBrush = Brush.linearGradient(listOf(Color(0xFFFF8F45), Color(0xFFFF6A13)))
+val ShadowTint: Color get() = if (CpDark.enabled) Color(0x66000000) else Color(0x26783C14)
+val BrandBrush = Brush.linearGradient(listOf(Color(0xFFD9480F), Color(0xFFC2410C)))
 
 @Composable
 fun CampusPlugTheme(content: @Composable () -> Unit) {
@@ -109,43 +114,33 @@ fun CampusPlugTheme(content: @Composable () -> Unit) {
 // ---------- Surfaces and motion ----------
 
 /** The white rounded card with a soft warm shadow used everywhere in the design. */
-fun Modifier.card(shape: Shape = RoundedCornerShape(24.dp), shadow: Boolean = true): Modifier =
+fun Modifier.card(shape: Shape = RoundedCornerShape(22.dp), shadow: Boolean = true): Modifier =
     this
-        .then(if (shadow) Modifier.shadow(10.dp, shape, ambientColor = ShadowTint, spotColor = ShadowTint) else Modifier)
+        .then(if (shadow) Modifier.shadow(14.dp, shape, ambientColor = ShadowTint, spotColor = ShadowTint) else Modifier)
         .clip(shape)
         .background(CardBg, shape)
+        .border(1.dp, Brush.verticalGradient(listOf(GlassEdgeTop, GlassEdgeBottom)), shape)
 
 fun Modifier.glass(shape: Shape = RoundedCornerShape(20.dp), alpha: Float = 0.62f): Modifier =
     card(shape, shadow = false)
 
-/** Cream page with a peach glow top-right and a lavender glow on the left. */
+/** Cream page lit by an orange glow top-left, a lavender glow right and a peach glow bottom-left, so glass panels have something to show through. */
 fun Modifier.glassBackdrop(): Modifier {
     val base = Background
-    val tint = BgTint
-    val lav = BgLavender
+    val dark = CpDark.enabled
+    val orange = if (dark) Color(0xA6FF6A13) else Color(0xFFFFB27A)
+    val lav = if (dark) Color(0x807B5CFF) else Color(0xFFD9C7F7)
+    val peach = if (dark) Color(0x66FF8F45) else Color(0xFFFFC9A0)
     return this.background(base).drawBehind {
         val w = size.width
         val h = size.height
-        val r1 = 700.dp.toPx()
-        drawCircle(
-            brush = Brush.radialGradient(
-                colorStops = arrayOf(0f to tint, 0.6f to Color.Transparent),
-                center = Offset(w, 0f),
-                radius = r1
-            ),
-            radius = r1,
-            center = Offset(w, 0f)
+        fun glow(c: Color, center: Offset, r: Float) = drawCircle(
+            brush = Brush.radialGradient(colorStops = arrayOf(0f to c, 1f to Color.Transparent), center = center, radius = r),
+            radius = r, center = center
         )
-        val r2 = 560.dp.toPx()
-        drawCircle(
-            brush = Brush.radialGradient(
-                colorStops = arrayOf(0f to lav, 0.65f to Color.Transparent),
-                center = Offset(0f, h * 0.6f),
-                radius = r2
-            ),
-            radius = r2,
-            center = Offset(0f, h * 0.6f)
-        )
+        glow(orange, Offset(w * 0.12f, h * 0.06f), 360.dp.toPx())
+        glow(lav, Offset(w * 0.95f, h * 0.32f), 330.dp.toPx())
+        glow(peach, Offset(w * 0.15f, h * 0.88f), 360.dp.toPx())
     }
 }
 
@@ -275,7 +270,8 @@ fun SheetHost(onClose: () -> Unit, content: @Composable ColumnScope.() -> Unit) 
                     .fillMaxWidth()
                     .heightIn(max = maxH)
                     .clip(RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp))
-                    .background(Background)
+                    .background(Background.copy(alpha = 0.92f))
+                    .border(1.dp, Brush.verticalGradient(listOf(GlassEdgeTop, GlassEdgeBottom)), RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp))
                     .clickable(interactionSource = noRipple2, indication = null) {}
                     .verticalScroll(rememberScrollState())
                     .padding(start = 18.dp, end = 18.dp, top = 10.dp)
@@ -331,15 +327,18 @@ fun Lbl(text: String) {
 
 @Composable
 fun SafeBanner(text: String, modifier: Modifier = Modifier) {
+    val shape = RoundedCornerShape(22.dp)
     Text(
         "🛡️ $text",
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(Color(0xFFFFF3D6))
+            .clip(shape)
+            .background(Color(0xFFFF6A13).copy(alpha = 0.18f))
+            .border(1.dp, Brush.verticalGradient(listOf(GlassEdgeTop, GlassEdgeBottom)), shape)
             .padding(horizontal = 14.dp, vertical = 12.dp),
-        color = Color(0xFF5A3B00),
-        fontSize = 13.5.sp,
+        color = TextPrimary,
+        fontSize = 13.sp,
+        lineHeight = 18.sp,
         fontWeight = FontWeight.SemiBold
     )
 }
@@ -437,28 +436,29 @@ fun PrimaryButton(
     enabled: Boolean = true,
     loading: Boolean = false
 ) {
-    val shape = RoundedCornerShape(20.dp)
+    val shape = RoundedCornerShape(18.dp)
     Box(
         modifier = modifier
-            .heightIn(min = 54.dp)
+            .heightIn(min = 52.dp)
             .pressScale(onClick, 0.98f, enabled && !loading)
             .then(
-                if (enabled) Modifier.shadow(12.dp, shape, ambientColor = Purple.copy(alpha = 0.35f), spotColor = Purple.copy(alpha = 0.35f))
+                if (enabled) Modifier.shadow(12.dp, shape, ambientColor = Color(0xFFFF6A13).copy(alpha = 0.45f), spotColor = Color(0xFFFF6A13).copy(alpha = 0.45f))
                 else Modifier
             )
             .clip(shape)
             .background(
-                if (enabled) BrandBrush else Brush.linearGradient(listOf(Surface2, Surface2)),
+                if (enabled) BrandBright else Brush.linearGradient(listOf(Surface2, Surface2)),
                 shape
-            ),
+            )
+            .border(1.dp, Brush.verticalGradient(listOf(Color(0xB3FFFFFF), Color(0x1AFFFFFF))), shape),
         contentAlignment = Alignment.Center
     ) {
         if (loading) {
-            CircularProgressIndicator(Modifier.size(22.dp), color = Color.White, strokeWidth = 2.dp)
+            CircularProgressIndicator(Modifier.size(22.dp), color = OnBrand, strokeWidth = 2.dp)
         } else {
             Text(
                 text,
-                color = if (enabled) Color.White else TextSecondary,
+                color = if (enabled) OnBrand else TextSecondary,
                 fontWeight = FontWeight.ExtraBold,
                 fontSize = 16.sp
             )
@@ -475,7 +475,7 @@ fun GhostButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier
             .pressScale(onClick, 0.98f)
             .clip(shape)
             .background(CardBg)
-            .border(1.5.dp, Border, shape),
+            .border(1.dp, Brush.verticalGradient(listOf(GlassEdgeTop, GlassEdgeBottom)), shape),
         contentAlignment = Alignment.Center
     ) {
         Text(text, color = color, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
@@ -502,23 +502,25 @@ fun DangerButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifie
 fun Chip(label: String, selected: Boolean, onClick: () -> Unit) {
     val shape = RoundedCornerShape(50)
     val bg by animateColorAsState(
-        targetValue = if (selected) Purple else CardBg,
+        targetValue = if (selected) Color(0xDB1D1521) else CardBg,
         animationSpec = tween(200),
         label = "chipBg"
     )
     Box(
         Modifier
             .pressScale(onClick, 0.94f)
+            .heightIn(min = 44.dp)
             .clip(shape)
             .background(bg)
-            .border(1.5.dp, if (selected) Purple else Border, shape)
-            .padding(horizontal = 15.dp, vertical = 11.dp)
+            .border(1.dp, Brush.verticalGradient(listOf(GlassEdgeTop, GlassEdgeBottom)), shape)
+            .padding(horizontal = 16.dp),
+        contentAlignment = Alignment.Center
     ) {
         Text(
             label,
-            color = if (selected) Color.White else TextPrimary,
+            color = if (selected) Color(0xFFFFF4EA) else TextPrimary,
             fontSize = 14.sp,
-            fontWeight = FontWeight.Bold
+            fontWeight = FontWeight.SemiBold
         )
     }
 }
@@ -573,8 +575,7 @@ fun HeartBadge(favorite: Boolean, onToggle: () -> Unit, modifier: Modifier = Mod
         modifier
             .size(size)
             .graphicsLayer { scaleX = bounce.value; scaleY = bounce.value }
-            .clip(CircleShape)
-            .background(CardBg)
+            .card(CircleShape, shadow = false)
             .clickable {
                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                 onToggle()

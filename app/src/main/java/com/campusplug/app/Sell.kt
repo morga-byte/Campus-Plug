@@ -5,6 +5,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -37,13 +39,14 @@ fun SellContent(campus: String, me: FirebaseUser, onDone: () -> Unit) {
     var price by remember { mutableStateOf("") }
     var quantity by remember { mutableStateOf("1") }
     var category by remember { mutableStateOf("") }
+    var priceUnit by remember { mutableStateOf("") }
     var description by remember { mutableStateOf("") }
     var spot by remember { mutableStateOf("") }
     var photos by remember { mutableStateOf(emptyList<Uri>()) }
     var loading by remember { mutableStateOf(false) }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
-        if (uri != null && photos.size < 3) photos = photos + uri
+        if (uri != null && photos.size < MAX_PHOTOS) photos = photos + uri
     }
 
     fun post() {
@@ -58,7 +61,7 @@ fun SellContent(campus: String, me: FirebaseUser, onDone: () -> Unit) {
             toast(if (category == "Accommodation") "Enter how many rooms are available (at least 1)" else "Enter how many you have (at least 1)")
             return
         }
-        if (spot.isBlank()) { toast("Choose a meet-up spot"); return }
+        if (spot.isBlank()) { toast("Pick or type a meet-up spot"); return }
 
         loading = true
         scope.launch {
@@ -78,7 +81,7 @@ fun SellContent(campus: String, me: FirebaseUser, onDone: () -> Unit) {
                 "quantity" to q,
                 "category" to category,
                 "description" to description.trim(),
-                "location" to spot,
+                "location" to spot.trim(),
                 "imageUrls" to urls,
                 "sellerId" to me.uid,
                 "sellerName" to (me.displayName?.takeIf { it.isNotBlank() } ?: "Student"),
@@ -88,13 +91,16 @@ fun SellContent(campus: String, me: FirebaseUser, onDone: () -> Unit) {
                 "status" to "active",
                 "createdAt" to FieldValue.serverTimestamp()
             )
+            if (priceUnit.isNotBlank()) listing["priceUnit"] = priceUnit
             db.collection("listings").add(listing)
                 .addOnSuccessListener {
+                    Track.event("listing_posted", "category" to category)
                     loading = false
                     toast("Listing posted")
                     onDone()
                 }
                 .addOnFailureListener {
+                    Track.problem("listing_post_failed", it)
                     loading = false
                     toast(it.message ?: "Couldn't post the listing. Try again.")
                 }
@@ -103,8 +109,8 @@ fun SellContent(campus: String, me: FirebaseUser, onDone: () -> Unit) {
 
     Text("New listing", fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = TextPrimary)
 
-    Lbl("Photos (add at least 1, up to 3)")
-    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+    Lbl("Photos (add at least 1, up to " + MAX_PHOTOS + ")")
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         photos.forEachIndexed { i, uri ->
             Box(Modifier.size(92.dp)) {
                 LocalImage(uri, Modifier.fillMaxSize().clip(RoundedCornerShape(20.dp)))
@@ -124,7 +130,7 @@ fun SellContent(campus: String, me: FirebaseUser, onDone: () -> Unit) {
                 )
             }
         }
-        if (photos.size < 3) {
+        if (photos.size < MAX_PHOTOS) {
             Column(
                 Modifier
                     .size(92.dp)
@@ -141,88 +147,103 @@ fun SellContent(campus: String, me: FirebaseUser, onDone: () -> Unit) {
         }
     }
 
-    Lbl("Category")
-    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        items(CATEGORIES) { c ->
-            Chip("${categoryStyle(c).emoji} $c", category == c) { category = c }
-        }
-    }
-
     Lbl("What are you selling?")
     OutlinedTextField(
         value = title,
         onValueChange = { if (it.length <= 60) title = it },
         modifier = Modifier.fillMaxWidth(),
-        placeholder = { Text("e.g. Arsenal home jersey") },
-        singleLine = true,
-        shape = RoundedCornerShape(18.dp),
-        colors = fieldColors()
-    )
-    Text(
-        "${title.length}/60",
-        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-        fontSize = 12.sp,
-        color = TextSecondary,
-        textAlign = androidx.compose.ui.text.style.TextAlign.End
-    )
-
-    Lbl("Price (KSh)")
-    OutlinedTextField(
-        value = price,
-        onValueChange = { v ->
-            val digits = v.filter { it.isDigit() }
-            if (digits.length <= 7) price = digits
-        },
-        modifier = Modifier.fillMaxWidth(),
-        placeholder = { Text("e.g. 700") },
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+        placeholder = { Text(when (kindOf(category)) { Kind.SERVICE -> "e.g. Laundry and ironing"; Kind.HOUSING -> "e.g. Single room near Main gate"; else -> "e.g. Arsenal home jersey" }) },
         singleLine = true,
         shape = RoundedCornerShape(18.dp),
         colors = fieldColors()
     )
 
-    if (category !in NO_STOCK_CATEGORIES) {
-        Lbl(if (category == "Accommodation") "How many rooms are available?" else "How many do you have?")
-        OutlinedTextField(
-            value = quantity,
-            onValueChange = { v ->
-                val digits = v.filter { it.isDigit() }
-                if (digits.length <= 3) quantity = digits
-            },
-            modifier = Modifier.fillMaxWidth(),
-            placeholder = { Text("e.g. 1") },
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-            singleLine = true,
-            shape = RoundedCornerShape(18.dp),
-            colors = fieldColors()
-        )
-    } else {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Bottom) {
+        Column(Modifier.weight(1f)) {
+            Lbl("Price (KSh)")
+            OutlinedTextField(
+                value = price,
+                onValueChange = { v ->
+                    val digits = v.filter { it.isDigit() }
+                    if (digits.length <= 7) price = digits
+                },
+                modifier = Modifier.fillMaxWidth(),
+                placeholder = { Text("e.g. 700") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                singleLine = true,
+                shape = RoundedCornerShape(18.dp),
+                colors = fieldColors()
+            )
+        }
+        if (category !in NO_STOCK_CATEGORIES) {
+            Column(Modifier.width(150.dp)) {
+                Lbl(if (category == "Accommodation") "Rooms" else "In stock")
+                val qn = quantity.toIntOrNull() ?: 1
+                Row(
+                    Modifier.fillMaxWidth().height(56.dp).card(RoundedCornerShape(18.dp), shadow = false),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "\u2212", color = Purple, fontSize = 24.sp, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f).clickable { quantity = (qn - 1).coerceAtLeast(1).toString() }.wrapContentSize(Alignment.Center)
+                    )
+                    Text(qn.toString(), color = TextPrimary, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
+                    Text(
+                        "+", color = Purple, fontSize = 24.sp, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f).clickable { quantity = (qn + 1).coerceAtMost(999).toString() }.wrapContentSize(Alignment.Center)
+                    )
+                }
+            }
+        }
+    }
+
+    Lbl("Category")
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        items(CATEGORIES) { c ->
+            Chip(c, category == c) { category = c; priceUnit = defaultUnit(c) }
+        }
+    }
+    if (kindOf(category) == Kind.SERVICE) {
+        Spacer(Modifier.height(6.dp))
         Text(
-            "Services aren't counted, so there's no stock number to enter.",
-            fontSize = 13.sp,
-            color = TextSecondary,
-            modifier = Modifier.padding(top = 14.dp)
+            "A service stays listed, so many students can ask. You can pause it when you are fully booked.",
+            fontSize = 12.sp,
+            color = TextSecondary
         )
     }
+    if (unitOptions(category).isNotEmpty()) {
+        Lbl("The price is")
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(unitOptions(category)) { u -> Chip(u, priceUnit == u) { priceUnit = u } }
+        }
+    }
+
+    Lbl(when (kindOf(category)) { Kind.SERVICE -> "Where you offer it"; Kind.HOUSING -> "Nearest spot on campus"; else -> "Meet-up spot" })
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        items(SPOTS) { s -> Chip(s, spot.trim().equals(s, ignoreCase = true)) { spot = s } }
+    }
+    Spacer(Modifier.height(10.dp))
+    OutlinedTextField(
+        value = spot,
+        onValueChange = { if (it.length <= 40) spot = it },
+        modifier = Modifier.fillMaxWidth(),
+        placeholder = { Text("Or type your own spot, e.g. Hostel B gate") },
+        singleLine = true,
+        shape = RoundedCornerShape(18.dp),
+        colors = fieldColors()
+    )
 
     Lbl("Description")
     OutlinedTextField(
         value = description,
         onValueChange = { if (it.length <= 400) description = it },
         modifier = Modifier.fillMaxWidth(),
-        placeholder = { Text("Condition, size, what's included") },
+        placeholder = { Text(when (kindOf(category)) { Kind.SERVICE -> "What you offer, your hours, how to book"; Kind.HOUSING -> "Rent, deposit, what is included, rules"; else -> "Condition, size, what's included" }) },
         minLines = 3,
         shape = RoundedCornerShape(18.dp),
         colors = fieldColors()
     )
 
-    Lbl("Meet-up spot")
-    SPOTS.chunked(2).forEach { r ->
-        Row(Modifier.padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            r.forEach { s -> Chip("📍 $s", spot == s) { spot = s } }
-        }
-    }
-
-    Spacer(Modifier.height(12.dp))
+    Spacer(Modifier.height(16.dp))
     PrimaryButton("Post listing", { post() }, Modifier.fillMaxWidth(), loading = loading)
 }

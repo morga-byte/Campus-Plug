@@ -24,7 +24,7 @@ import kotlinx.coroutines.launch
 private val REPORT_CHOICES = listOf("Scam or fraud", "Fake or spam listing", "Prohibited item", "Something else")
 
 @Composable
-private fun SheetTitle(text: String) {
+fun SheetTitle(text: String) {
     Text(text, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = TextPrimary)
 }
 
@@ -111,7 +111,12 @@ fun YourListingsContent(user: FirebaseUser) {
             Column(Modifier.weight(1f)) {
                 Text(l.title, fontWeight = FontWeight.Bold, fontSize = 15.sp, color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(
-                    formatPrice(l.price) + when (l.status) { "sold" -> ", sold"; "removed" -> ", removed"; else -> "" },
+                    l.priceText() + when {
+                        l.status == "sold" -> ", " + closedWord(l.category).lowercase()
+                        l.status == "removed" -> ", removed"
+                        l.paused -> ", paused"
+                        else -> ""
+                    },
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = TextSecondary
@@ -119,15 +124,39 @@ fun YourListingsContent(user: FirebaseUser) {
                 if (l.status != "removed") StockStepper(l, db)
             }
             Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (l.status == "active") {
+                if (l.status == "active" && l.isService) {
                     Text(
-                        if (l.hasStock && l.quantity > 1) "Mark all sold" else "Mark sold",
+                        if (l.paused) "Resume" else "Pause",
+                        color = Purple,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp,
+                        modifier = Modifier.clickable {
+                            db.collection("listings").document(l.id).update("paused", !l.paused)
+                            toast(if (l.paused) "Back on Home" else "Paused. Hidden from Home")
+                        }
+                    )
+                } else if (l.status == "active") {
+                    Text(
+                        closeActionLabel(l.category, all = l.hasStock && l.quantity > 1).replace("Mark as ", "Mark "),
                         color = Purple,
                         fontWeight = FontWeight.Bold,
                         fontSize = 13.sp,
                         modifier = Modifier.clickable {
                             db.collection("listings").document(l.id).update("status", "sold", "quantity", 0)
-                            toast("Marked as sold")
+                            toast("Marked as " + closedWord(l.category).lowercase())
+                        }
+                    )
+                }
+                if (l.status == "sold") {
+                    Text(
+                        "Relist",
+                        color = Purple,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp,
+                        modifier = Modifier.clickable {
+                            relistListing(db, user, l, l.sellerCampus, false) { ok, msg ->
+                                toast(if (ok) "Relisted. It's live again." else msg)
+                            }
                         }
                     )
                 }

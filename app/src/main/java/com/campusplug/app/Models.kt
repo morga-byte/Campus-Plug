@@ -16,6 +16,21 @@ data class Listing(
     val imageUrls: List<String> = emptyList(),
     val featured: Boolean = false,
     val featuredUntil: Long = 0L,
+    /** When an admin last tapped Feature. The newest one is shown first on Home. */
+    val featuredAt: Long = 0L,
+    /** Price before the latest drop, and when it dropped. */
+    val oldPrice: Double = 0.0,
+    val priceDroppedAt: Long = 0L,
+    /** When the item sold and who bought it (if the seller said). */
+    val soldAt: Long = 0L,
+    val soldTo: String = "",
+    /** Counters the app bumps when students open or save the listing. */
+    val views: Int = 0,
+    val saves: Int = 0,
+    /** Services: the provider is not taking new requests for now. */
+    val paused: Boolean = false,
+    /** "per hour", "per month" ... for services and rooms. */
+    val priceUnit: String = "",
     val sellerCampus: String = "",
     val quantity: Int = 1
 )
@@ -45,7 +60,9 @@ data class Conversation(
     val lastMessage: String = "",
     val lastSenderId: String = "",
     val lastMessageAt: Long = 0L,
-    val lastReadAt: Long = 0L
+    val lastReadAt: Long = 0L,
+    /** Services: when the provider marked the job done. */
+    val completedAt: Long = 0L
 ) {
     fun isUnread(me: String): Boolean =
         lastMessage.isNotBlank() && lastSenderId.isNotBlank() && lastSenderId != me && lastMessageAt > lastReadAt
@@ -53,7 +70,17 @@ data class Conversation(
     fun otherId(myUid: String) = if (myUid == sellerId) buyerId else sellerId
 }
 
-data class ChatMessage(val id: String, val senderId: String, val text: String, val createdAt: Long)
+data class ChatMessage(
+    val id: String,
+    val senderId: String,
+    val text: String,
+    val createdAt: Long,
+    /** The message this one answers: its id, a short preview and who wrote it. */
+    val replyTo: String = "",
+    val replyText: String = "",
+    val replyFrom: String = "",
+    val deleted: Boolean = false
+)
 
 val SPOTS = listOf("Main gate", "Library", "Cafeteria", "Student centre")
 
@@ -98,13 +125,23 @@ fun DocumentSnapshot.toListing() = Listing(
     location = getString("location") ?: "",
     sellerId = getString("sellerId") ?: "",
     sellerName = getString("sellerName") ?: "Student",
-    status = getString("status") ?: "active",
+    // A service is never "sold": an old sold flag on a service is ignored, so it shows as available again.
+    status = (getString("status") ?: "active").let { st -> if (st == "sold" && getString("category") == "Services") "active" else st },
     createdAt = millis("createdAt"),
     imageUrls = (get("imageUrls") as? List<*>)?.filterIsInstance<String>() ?: emptyList(),
     featured = getBoolean("featured") ?: false,
     featuredUntil = try { millis("featuredUntil") } catch (e: Exception) { 0L },
+    featuredAt = try { millis("featuredAt") } catch (e: Exception) { 0L },
+    oldPrice = try { getDouble("oldPrice") ?: 0.0 } catch (e: Exception) { 0.0 },
+    priceDroppedAt = try { millis("priceDroppedAt") } catch (e: Exception) { 0L },
+    soldAt = try { millis("soldAt") } catch (e: Exception) { 0L },
+    soldTo = try { getString("soldTo") ?: "" } catch (e: Exception) { "" },
+    views = try { (getLong("views") ?: 0L).toInt() } catch (e: Exception) { 0 },
+    saves = try { (getLong("saves") ?: 0L).toInt() } catch (e: Exception) { 0 },
+    paused = getBoolean("paused") ?: false,
+    priceUnit = getString("priceUnit") ?: "",
     sellerCampus = getString("sellerUniversityId") ?: "",
-    quantity = (getLong("quantity") ?: 1L).toInt()
+    quantity = (getLong("quantity") ?: 1L).toInt().let { q -> if (getString("category") == "Services") 1 else q }
 )
 
 fun DocumentSnapshot.toConversation(myUid: String = "") = Conversation(
@@ -118,5 +155,6 @@ fun DocumentSnapshot.toConversation(myUid: String = "") = Conversation(
     lastMessage = getString("lastMessage") ?: "",
     lastSenderId = getString("lastSenderId") ?: "",
     lastMessageAt = millis("lastMessageAt"),
-    lastReadAt = if (myUid.isBlank()) 0L else try { millis("reads.$myUid") } catch (e: Exception) { 0L }
+    lastReadAt = if (myUid.isBlank()) 0L else try { millis("reads.$myUid") } catch (e: Exception) { 0L },
+    completedAt = try { millis("completedAt") } catch (e: Exception) { 0L }
 )

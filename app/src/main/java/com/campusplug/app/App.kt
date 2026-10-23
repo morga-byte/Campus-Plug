@@ -18,6 +18,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -77,6 +78,8 @@ private sealed interface Sheet {
     object About : Sheet
     object DeleteAccount : Sheet
     object GetVerified : Sheet
+    object Wanted : Sheet
+    object Dashboard : Sheet
     class Profile(val sellerId: String, val sellerName: String, val campus: String, val from: Listing?) : Sheet
 }
 
@@ -122,6 +125,7 @@ private fun Shell(auth: FirebaseAuth, user: FirebaseUser, campus: String, onCamp
         }
         registerPushToken(user.uid)
         touchActive(context, user)
+        Track.identify(user.uid, campus)
     }
     PresenceHeartbeat(user, campus)
     val baseline = remember { mutableMapOf<String, Long>() }
@@ -136,8 +140,8 @@ private fun Shell(auth: FirebaseAuth, user: FirebaseUser, campus: String, onCamp
                 c.otherId(user.uid) !in blockedIds
             if (fresh && incoming && c.id != AppState.openChatId) {
                 val who = c.otherName(user.uid)
-                if (AppState.foreground) toast(who + ": " + c.lastMessage.take(40))
-                else showMessageNotification(context, c.id, who, c.lastMessage, c.listingTitle)
+                if (AppState.foreground) toast(who + ": " + previewText(c.lastMessage).take(40))
+                else showMessageNotification(context, c.id, who, previewText(c.lastMessage), c.listingTitle)
             }
         }
         primed = true
@@ -154,6 +158,33 @@ private fun Shell(auth: FirebaseAuth, user: FirebaseUser, campus: String, onCamp
         }
     }
 
+    LaunchedEffect(Unit) { Recent.load(context) }
+
+    // Tell the student when something they saved got cheaper since they last looked.
+    LaunchedEffect(favoriteIds) {
+        if (favoriteIds.isEmpty()) return@LaunchedEffect
+        val drops = checkSavedPriceDrops(context, com.google.firebase.firestore.FirebaseFirestore.getInstance(), favoriteIds)
+        drops.take(2).forEach { toast("\u2193 " + it.title + " dropped to " + formatPrice(it.price)) }
+    }
+
+    LaunchedEffect(Nav.pendingListing) {
+        val id = Nav.pendingListing
+        if (id != null) {
+            Nav.pendingListing = null
+            com.google.firebase.firestore.FirebaseFirestore.getInstance()
+                .collection("listings").document(id).get()
+                .addOnSuccessListener { s ->
+                    if (s.exists()) {
+                        Track.event("listing_link_opened")
+                        sheet = Sheet.Detail(s.toListing())
+                    } else {
+                        toast("That listing is no longer available")
+                    }
+                }
+                .addOnFailureListener { toast("Couldn't open that listing") }
+        }
+    }
+
     LaunchedEffect(chat) { if (chat != null) lastChat = chat }
 
     BackHandler(enabled = tab != HomeTab.Home) { tab = HomeTab.Home }
@@ -163,6 +194,7 @@ private fun Shell(auth: FirebaseAuth, user: FirebaseUser, campus: String, onCamp
     BackHandler(enabled = sheet != null) { sheet = null }
 
     fun toggleFavorite(l: Listing) {
+        if (l.id !in favoriteIds) ListingStats.save(db, l.id)
         setFavorite(db, user.uid, l.id, l.id !in favoriteIds)
     }
 
@@ -198,7 +230,8 @@ private fun Shell(auth: FirebaseAuth, user: FirebaseUser, campus: String, onCamp
                         unreadCount = unreadTotal,
                         blockedIds = blockedIds,
                         favoriteIds = favoriteIds,
-                        onToggleFavorite = { toggleFavorite(it) }
+                        onToggleFavorite = { toggleFavorite(it) },
+                        onWanted = { sheet = Sheet.Wanted }
                     )
                     HomeTab.Saved -> SavedScreen(
                         me = user,
@@ -223,7 +256,11 @@ private fun Shell(auth: FirebaseAuth, user: FirebaseUser, campus: String, onCamp
                         notifyOn = notifyOn,
                         onNotifications = { toggleNotifications() },
                         verified = user.uid in verifiedIds,
-                        onVerify = { sheet = Sheet.GetVerified }
+                        onVerify = { sheet = Sheet.GetVerified },
+                        savedCount = favoriteIds.size,
+                        chatsCount = convoState.items.size,
+                        onDashboard = { sheet = Sheet.Dashboard },
+                        onWanted = { sheet = Sheet.Wanted }
                     )
                 }
             }
@@ -270,6 +307,8 @@ private fun Shell(auth: FirebaseAuth, user: FirebaseUser, campus: String, onCamp
                         convo = c,
                         me = user,
                         onBack = { chat = null },
+                        onOpenListing = { sheet = Sheet.Detail(it) },
+                        onRateSeller = { sheet = Sheet.Profile(c.otherId(user.uid), c.otherName(user.uid), "", null) },
                         onBlock = {
                             blockUser(db, user.uid, c.otherId(user.uid), c.otherName(user.uid))
                             toast("Blocked ${c.otherName(user.uid)}")
@@ -284,15 +323,58 @@ private fun Shell(auth: FirebaseAuth, user: FirebaseUser, campus: String, onCamp
         if (s != null) {
             SheetHost(onClose = { sheet = null }) {
                 when (s) {
-                    is Sheet.Detail -> DetailContent(
+                    is Sheet.Detail -> {
+                    // Remember what this student looked at, for the Recently viewed shelf.
+                    LaunchedEffect(s.listing.id) {
+                        if (s.listing.sellerId != user.uid) Recent.add(context, s.listing.id)
+                        ListingStats.view(db, s.listing, user.uid)
+                    }
+                    DetailContent(
                         l = s.listing,
                         mine = s.listing.sellerId == user.uid,
                         isAdmin = isAdmin,
                         onProfile = { sheet = Sheet.Profile(s.listing.sellerId, s.listing.sellerName, s.listing.sellerCampus, s.listing) },
                         onMessage = { messageSeller(s.listing) },
+                        favorite = s.listing.id in favoriteIds,
+                        onToggleFavorite = { toggleFavorite(s.listing) },
+                        onRelist = { replace ->
+                            relistListing(db, user, s.listing, campus, replace) { ok, msg ->
+                                toast(
+                                    if (!ok) msg
+                                    else if (replace) "Reposted. It's back at the top of Home."
+                                    else "Relisted. It's live again."
+                                )
+                            }
+                            sheet = null
+                        },
+                        onTogglePause = {
+                            val nowPaused = !s.listing.paused
+                            db.collection("listings").document(s.listing.id).update("paused", nowPaused)
+                            toast(if (nowPaused) "Paused. It's hidden from Home until you resume." else "Resumed. It's back on Home.")
+                            sheet = null
+                        },
                         onSold = {
-                            db.collection("listings").document(s.listing.id).update("status", "sold", "quantity", 0)
-                            toast("Marked as sold")
+                            // If only one student chatted about it, remember them as the buyer.
+                            val buyers = convoState.items
+                                .filter { it.listingId == s.listing.id && it.buyerId != user.uid }
+                                .map { it.buyerId }.distinct()
+                            if (s.listing.isService) {
+                                toast("Services stay listed. Use Pause if you are fully booked.")
+                            } else {
+                                markListingSold(db, s.listing.id, if (buyers.size == 1) buyers[0] else "") { ok ->
+                                    toast(if (ok) "Marked as " + closedWord(s.listing.category).lowercase() else "Couldn't update it. Try again.")
+                                }
+                            }
+                            sheet = null
+                        },
+                        onChangePrice = { np ->
+                            changeListingPrice(db, s.listing, np) { ok, dropped ->
+                                toast(
+                                    if (!ok) "Couldn't change the price. Try again."
+                                    else if (dropped) "Price lowered. Students who saved it will see the drop."
+                                    else "Price updated"
+                                )
+                            }
                             sheet = null
                         },
                         onDelete = {
@@ -307,13 +389,16 @@ private fun Shell(auth: FirebaseAuth, user: FirebaseUser, campus: String, onCamp
                             sheet = null
                         },
                         onFeature = { days ->
-                            val until = com.google.firebase.Timestamp(
-                                java.util.Date(System.currentTimeMillis() + days * 86_400_000L)
-                            )
-                            db.collection("listings").document(s.listing.id)
-                                .update(mapOf("featured" to true, "featuredUntil" to until))
-                                .addOnSuccessListener { toast("Featured for $days days") }
-                                .addOnFailureListener { toast(it.message ?: "Couldn't feature it.") }
+                            val now = System.currentTimeMillis()
+                            val until = com.google.firebase.Timestamp(java.util.Date(now + days * 86_400_000L))
+                            val ref = db.collection("listings").document(s.listing.id)
+                            ref.update(mapOf("featured" to true, "featuredUntil" to until, "featuredAt" to com.google.firebase.Timestamp(java.util.Date(now))))
+                                .addOnSuccessListener { toast("Featured for $days days. It is now first on Home.") }
+                                .addOnFailureListener {
+                                    ref.update(mapOf("featured" to true, "featuredUntil" to until))
+                                        .addOnSuccessListener { toast("Featured for $days days") }
+                                        .addOnFailureListener { e -> toast(e.message ?: "Couldn't feature it.") }
+                                }
                             sheet = null
                         },
                         onUnfeature = {
@@ -324,9 +409,22 @@ private fun Shell(auth: FirebaseAuth, user: FirebaseUser, campus: String, onCamp
                             sheet = null
                         }
                     )
+                    }
                     is Sheet.Sell -> SellContent(campus, user) { sheet = null }
                     is Sheet.Report -> ReportContent(s.listing, user) { sheet = null }
                     is Sheet.MyListings -> YourListingsContent(user)
+                    is Sheet.Wanted -> WantedContent(user, campus, blockedIds) { w ->
+                        startWantedChat(
+                            db, user, w,
+                            onReady = { sheet = null; chat = it },
+                            onError = { toast(it) }
+                        )
+                    }
+                    is Sheet.Dashboard -> DashboardContent(
+                        user = user,
+                        chatCounts = convoState.items.groupingBy { it.listingId }.eachCount(),
+                        onOpen = { sheet = Sheet.Detail(it) }
+                    )
                     is Sheet.EditName -> EditNameContent(user) { sheet = null }
                     is Sheet.Blocked -> BlockedContent(user, blocked)
                     is Sheet.About -> AboutContent()
@@ -352,7 +450,7 @@ private fun Shell(auth: FirebaseAuth, user: FirebaseUser, campus: String, onCamp
     }
 }
 
-/** Floating card with four tabs and a raised orange Post button in the middle. */
+/** Liquid-glass pill with four tabs and a raised bright-orange Post button in the middle. */
 @Composable
 private fun FloatingNav(
     tab: HomeTab,
@@ -369,60 +467,59 @@ private fun FloatingNav(
     Box(
         modifier
             .navigationBarsPadding()
-            .padding(bottom = 14.dp)
-            .widthIn(max = 500.dp)
-            .fillMaxWidth(0.94f)
+            .padding(bottom = 16.dp)
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp)
     ) {
         Row(
             Modifier
-                .padding(top = 34.dp)
                 .fillMaxWidth()
+                .height(70.dp)
                 .card(RoundedCornerShape(30.dp))
-                .padding(horizontal = 6.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.Bottom
+                .padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            NavSlot("🏠", "Home", tab == HomeTab.Home) { go(HomeTab.Home) }
-            NavSlot("🤍", "Saved", tab == HomeTab.Saved) { go(HomeTab.Saved) }
-            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                Spacer(Modifier.height(30.dp))
-                Text("Post", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+            NavSlot(NavIcon.Home, "Home", tab == HomeTab.Home) { go(HomeTab.Home) }
+            NavSlot(NavIcon.Heart, "Saved", tab == HomeTab.Saved) { go(HomeTab.Saved) }
+            Box(Modifier.weight(1f).height(56.dp), contentAlignment = Alignment.Center) {
+                Box(
+                    Modifier
+                        .offset(y = (-10).dp)
+                        .size(56.dp)
+                        .pressScale({
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onPost()
+                        }, 0.92f)
+                        .shadow(14.dp, RoundedCornerShape(20.dp), ambientColor = Color(0xFFFF6A13).copy(alpha = 0.5f), spotColor = Color(0xFFFF6A13).copy(alpha = 0.5f))
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(BrandBright)
+                        .border(1.dp, Brush.verticalGradient(listOf(Color(0xB3FFFFFF), Color(0x1AFFFFFF))), RoundedCornerShape(20.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("＋", color = OnBrand, fontSize = 30.sp, fontWeight = FontWeight.Bold)
+                }
             }
-            NavSlot("💬", "Chats", tab == HomeTab.Chats, chatBadge) { go(HomeTab.Chats) }
-            NavSlot("👤", "Account", tab == HomeTab.Account) { go(HomeTab.Account) }
-        }
-        Box(
-            Modifier
-                .align(Alignment.TopCenter)
-                .size(60.dp)
-                .pressScale({
-                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    onPost()
-                }, 0.92f)
-                .shadow(14.dp, CircleShape, ambientColor = Purple.copy(alpha = 0.45f), spotColor = Purple.copy(alpha = 0.55f))
-                .clip(CircleShape)
-                .background(BrandBrush)
-                .border(5.dp, Background, CircleShape),
-            contentAlignment = Alignment.Center
-        ) {
-            Text("＋", color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Bold)
+            NavSlot(NavIcon.Chat, "Chats", tab == HomeTab.Chats, chatBadge) { go(HomeTab.Chats) }
+            NavSlot(NavIcon.Person, "Profile", tab == HomeTab.Account) { go(HomeTab.Account) }
         }
     }
 }
 
 @Composable
-private fun RowScope.NavSlot(emoji: String, label: String, selected: Boolean, badge: Int = 0, onClick: () -> Unit) {
-    val lift by animateDpAsState(if (selected) (-2).dp else 0.dp, label = "lift")
-    val scale by animateFloatAsState(
-        if (selected) 1.12f else 1f,
-        spring(dampingRatio = Spring.DampingRatioMediumBouncy),
-        label = "navScale"
-    )
+private fun RowScope.NavSlot(icon: NavIcon, label: String, selected: Boolean, badge: Int = 0, onClick: () -> Unit) {
+    val pill by animateColorAsState(if (selected) Color(0xFFFF6A13).copy(alpha = 0.22f) else Color.Transparent, label = "navPill")
     Column(
-        Modifier.weight(1f).pressScale(onClick, 0.9f),
-        horizontalAlignment = Alignment.CenterHorizontally
+        Modifier
+            .weight(1f)
+            .height(54.dp)
+            .pressScale(onClick, 0.92f)
+            .clip(RoundedCornerShape(22.dp))
+            .background(pill),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
     ) {
-        Box(Modifier.offset(y = lift).graphicsLayer { scaleX = scale; scaleY = scale }) {
-            Text(emoji, fontSize = 22.sp)
+        Box {
+            NavGlyph(icon, if (selected) TextPrimary else TextSecondary, selected, 24.dp)
             if (badge > 0) {
                 Text(
                     if (badge > 9) "9+" else badge.toString(),
@@ -431,18 +528,19 @@ private fun RowScope.NavSlot(emoji: String, label: String, selected: Boolean, ba
                     fontWeight = FontWeight.ExtraBold,
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .offset(x = 10.dp, y = (-4).dp)
+                        .offset(x = 10.dp, y = (-6).dp)
                         .clip(CircleShape)
                         .background(HeartRed)
                         .padding(horizontal = 5.dp, vertical = 1.dp)
                 )
             }
         }
+        Spacer(Modifier.height(3.dp))
         Text(
             label,
             fontSize = 11.sp,
-            fontWeight = FontWeight.Bold,
-            color = if (selected) Purple else TextSecondary
+            fontWeight = FontWeight.SemiBold,
+            color = if (selected) TextPrimary else TextSecondary
         )
     }
 }

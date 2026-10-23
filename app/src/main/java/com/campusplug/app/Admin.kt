@@ -23,6 +23,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -155,6 +156,20 @@ fun BannedScreen(onSignOut: () -> Unit) {
 
 // ---------- Admin actions ----------
 
+/** Writes one line to the admin activity log. Quiet on failure so it never blocks an action. */
+fun logAdmin(db: FirebaseFirestore, action: String, target: String, detail: String = "") {
+    val who = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.email ?: ""
+    db.collection("adminLog").add(
+        hashMapOf<String, Any>(
+            "action" to action,
+            "target" to target,
+            "detail" to detail,
+            "admin" to who,
+            "at" to FieldValue.serverTimestamp()
+        )
+    )
+}
+
 suspend fun banAccount(db: FirebaseFirestore, uid: String, name: String, reason: String) {
     db.collection("bannedUsers").document(uid).set(
         hashMapOf<String, Any>(
@@ -171,6 +186,7 @@ suspend fun banAccount(db: FirebaseFirestore, uid: String, name: String, reason:
     }
     val reports = db.collection("reports").whereEqualTo("sellerId", uid).get().awaitTask()
     for (r in reports.documents) r.reference.update("status", "resolved").awaitTask()
+    logAdmin(db, "ban", uid, name + ": " + reason)
 }
 
 suspend fun unbanAccount(db: FirebaseFirestore, uid: String) {
@@ -181,25 +197,36 @@ suspend fun unbanAccount(db: FirebaseFirestore, uid: String) {
             d.reference.update(mapOf("status" to "active", "removedBy" to FieldValue.delete())).awaitTask()
         }
     }
+    logAdmin(db, "unban", uid)
 }
 
 suspend fun resolveReports(db: FirebaseFirestore, ids: List<String>) {
     for (id in ids) db.collection("reports").document(id).update("status", "resolved").awaitTask()
+    logAdmin(db, "resolve_reports", ids.firstOrNull() ?: "", ids.size.toString() + " report(s)")
 }
 
 suspend fun adminSetStatus(db: FirebaseFirestore, listingId: String, status: String) {
     db.collection("listings").document(listingId).update("status", status).awaitTask()
+    logAdmin(db, if (status == "removed") "remove_listing" else "restore_listing", listingId)
 }
 
 suspend fun adminFeature(db: FirebaseFirestore, listingId: String, days: Int) {
-    val until = Timestamp(java.util.Date(System.currentTimeMillis() + days * 86_400_000L))
-    db.collection("listings").document(listingId)
-        .update(mapOf("featured" to true, "featuredUntil" to until)).awaitTask()
+    val now = System.currentTimeMillis()
+    val until = Timestamp(java.util.Date(now + days * 86_400_000L))
+    val ref = db.collection("listings").document(listingId)
+    try {
+        // featuredAt puts the newest featured listing first on Home.
+        ref.update(mapOf("featured" to true, "featuredUntil" to until, "featuredAt" to Timestamp(java.util.Date(now)))).awaitTask()
+    } catch (e: Exception) {
+        ref.update(mapOf("featured" to true, "featuredUntil" to until)).awaitTask()
+    }
+    logAdmin(db, "feature", listingId, days.toString() + " days")
 }
 
 suspend fun adminUnfeature(db: FirebaseFirestore, listingId: String) {
     db.collection("listings").document(listingId)
         .update(mapOf("featured" to false, "featuredUntil" to 0)).awaitTask()
+    logAdmin(db, "unfeature", listingId)
 }
 
 private fun toast(context: Context, message: String) {
@@ -225,7 +252,8 @@ fun AdminScreen(user: FirebaseUser, campus: String, onBack: () -> Unit) {
 
     val db = remember { FirebaseFirestore.getInstance() }
     var tab by remember { mutableStateOf(0) }
-    val tabs = listOf("Stats", "Campuses", "Users", "Reports", "Banned", "Listings", "Deals", "Verify", "Deletions", "Notices")
+    val tabs = listOf("Stats", "Reports", "Verify", "Listings", "Users", "Wanted", "Deals", "Campuses", "Banned", "Deletions", "Notices", "Log")
+    val attention = adminAttention(db)
 
     Column(Modifier.fillMaxSize()) {
         Row(
@@ -241,20 +269,25 @@ fun AdminScreen(user: FirebaseUser, campus: String, onBack: () -> Unit) {
             contentPadding = PaddingValues(horizontal = 20.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            items(tabs.size) { i -> Chip(tabs[i], tab == i) { tab = i } }
+            items(tabs.size) { i ->
+                val n = attention[tabs[i]] ?: 0
+                Chip(if (n > 0) tabs[i] + " (" + n + ")" else tabs[i], tab == i) { tab = i }
+            }
         }
         Spacer(Modifier.height(4.dp))
         Box(Modifier.weight(1f)) {
-            when (tab) {
-                0 -> StatsTab(db)
-                1 -> CampusesTab(db)
-                2 -> UsersTab(db)
-                3 -> ReportsTab(db)
-                4 -> BannedTab(db)
-                5 -> ListingsTab(db)
-                6 -> DealsTab(db, campus)
-                7 -> VerifyTab(db)
-                8 -> DeletionsTab(db)
+            when (tabs[tab]) {
+                "Stats" -> StatsTab(db, attention) { name -> tab = tabs.indexOf(name).coerceAtLeast(0) }
+                "Reports" -> ReportsTab(db)
+                "Verify" -> VerifyTab(db)
+                "Listings" -> ListingsTab(db)
+                "Users" -> UsersTab(db)
+                "Wanted" -> WantedAdminTab(db)
+                "Deals" -> DealsTab(db, campus)
+                "Campuses" -> CampusesTab(db)
+                "Banned" -> BannedTab(db)
+                "Deletions" -> DeletionsTab(db)
+                "Log" -> LogTab(db)
                 else -> NoticesTab(db)
             }
         }
@@ -264,18 +297,35 @@ fun AdminScreen(user: FirebaseUser, campus: String, onBack: () -> Unit) {
 @Composable
 private fun AdminPill(label: String, onClick: () -> Unit, filled: Boolean = false, color: Color = TextPrimary) {
     val shape = RoundedCornerShape(50)
-    Text(
-        label,
-        fontSize = 12.sp,
-        fontWeight = FontWeight.SemiBold,
-        color = if (filled) Color.White else color,
-        modifier = Modifier
+    val bright = filled && color == Purple
+    Box(
+        Modifier
             .pressScale(onClick, 0.94f)
+            .heightIn(min = 44.dp)
             .clip(shape)
-            .background(if (filled) color else CardBg)
-            .border(1.dp, if (filled) color else Border, shape)
-            .padding(horizontal = 14.dp, vertical = 7.dp)
-    )
+            .then(
+                when {
+                    bright -> Modifier.background(BrandBright)
+                    filled -> Modifier.background(color)
+                    else -> Modifier.background(CardBg)
+                }
+            )
+            .border(
+                1.dp,
+                if (filled) Brush.verticalGradient(listOf(Color(0xB3FFFFFF), Color(0x1AFFFFFF)))
+                else Brush.verticalGradient(listOf(GlassEdgeTop, GlassEdgeBottom)),
+                shape
+            )
+            .padding(horizontal = 16.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            label,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = if (bright) OnBrand else if (filled) Color.White else color
+        )
+    }
 }
 
 @Composable
@@ -540,11 +590,13 @@ private fun ListingsTab(db: FirebaseFirestore) {
     var listings by remember { mutableStateOf(emptyList<Listing>()) }
     var query by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
+    var filter by remember { mutableStateOf("All") }
+    var limit by remember { mutableStateOf(80L) }
 
-    DisposableEffect(Unit) {
+    DisposableEffect(limit) {
         val reg = db.collection("listings")
             .orderBy("createdAt", Query.Direction.DESCENDING)
-            .limit(80)
+            .limit(limit)
             .addSnapshotListener { snap, e ->
                 if (e != null) {
                     error = e.message
@@ -556,7 +608,14 @@ private fun ListingsTab(db: FirebaseFirestore) {
     }
 
     val shown = listings.filter {
-        query.isBlank() || it.title.contains(query, ignoreCase = true) || it.sellerName.contains(query, ignoreCase = true)
+        (query.isBlank() || it.title.contains(query, ignoreCase = true) || it.sellerName.contains(query, ignoreCase = true)) &&
+            when (filter) {
+                "Featured" -> it.isFeatured
+                "Sold" -> it.status == "sold"
+                "Paused" -> it.paused
+                "Removed" -> it.status == "removed"
+                else -> true
+            }
     }
 
     fun run(block: suspend () -> Unit, done: String) {
@@ -585,7 +644,17 @@ private fun ListingsTab(db: FirebaseFirestore) {
                 colors = fieldColors()
             )
         }
+        item {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(listOf("All", "Featured", "Sold", "Paused", "Removed")) { f ->
+                    Chip(f, filter == f) { filter = f }
+                }
+            }
+        }
         if (error != null) item { Text(error!!, color = Danger, fontSize = 13.sp) }
+        if (shown.isEmpty() && error == null) {
+            item { Text("Nothing matches. Try another filter.", fontSize = 13.sp, color = TextSecondary) }
+        }
         items(shown, key = { it.id }) { l ->
             Column(Modifier.fillMaxWidth().glass(RoundedCornerShape(18.dp), 0.72f).padding(12.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -593,9 +662,10 @@ private fun ListingsTab(db: FirebaseFirestore) {
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
                         Text(l.title, fontWeight = FontWeight.SemiBold, color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(formatPrice(l.price), fontSize = 12.sp, color = TextPrimary, fontWeight = FontWeight.Bold)
+                        Text(l.priceText(), fontSize = 12.sp, color = TextPrimary, fontWeight = FontWeight.Bold)
                         Text(
-                            l.sellerName + ", " + l.status + if (l.isFeatured) ", featured" else "",
+                            l.sellerName + ", " + l.category + ", " + l.status + (if (l.paused) ", paused" else "") +
+                                (if (l.isFeatured) featuredNote(l) else "") + ", " + l.views + " views, " + l.saves + " saves",
                             fontSize = 11.sp,
                             color = TextSecondary,
                             maxLines = 1,
@@ -615,6 +685,9 @@ private fun ListingsTab(db: FirebaseFirestore) {
                     }
                 }
             }
+        }
+        if (listings.size >= limit) {
+            item { Row { AdminPill("Load 80 more", { limit += 80L }, filled = true, color = Purple) } }
         }
     }
 }
@@ -798,7 +871,7 @@ private fun DealField(value: String, onChange: (String) -> Unit, label: String) 
         modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
         label = { Text(label) },
         singleLine = true,
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(18.dp),
         colors = fieldColors()
     )
 }
@@ -924,8 +997,12 @@ private fun RowScope.StatCard(label: String, value: String, hint: String = "") {
 }
 
 @Composable
-private fun StatsTab(db: FirebaseFirestore) {
+private fun StatsTab(db: FirebaseFirestore, attention: Map<String, Int>, onJump: (String) -> Unit) {
     var counts by remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
+    var dayLabels by remember { mutableStateOf<List<String>>(emptyList()) }
+    var newUsersByDay by remember { mutableStateOf<List<Long>>(emptyList()) }
+    var newListingsByDay by remember { mutableStateOf<List<Long>>(emptyList()) }
+    var cats by remember { mutableStateOf<List<Pair<String, Long>>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
     var reload by remember { mutableStateOf(0) }
@@ -947,7 +1024,34 @@ private fun StatsTab(db: FirebaseFirestore) {
             out["verified"] = db.collection("verifiedUsers").count().get(AggregateSource.SERVER).awaitTask().count
             out["live"] = listings.whereEqualTo("status", "active").count().get(AggregateSource.SERVER).awaitTask().count
             out["sold"] = listings.whereEqualTo("status", "sold").count().get(AggregateSource.SERVER).awaitTask().count
+            out["featured"] = listings.whereEqualTo("featured", true).count().get(AggregateSource.SERVER).awaitTask().count
+            out["wanted"] = db.collection("wanted").whereEqualTo("status", "open").count().get(AggregateSource.SERVER).awaitTask().count
             counts = out
+
+            // The last 7 days, one bar per day.
+            val cal = java.util.Calendar.getInstance()
+            cal.set(java.util.Calendar.HOUR_OF_DAY, 0)
+            cal.set(java.util.Calendar.MINUTE, 0)
+            cal.set(java.util.Calendar.SECOND, 0)
+            cal.set(java.util.Calendar.MILLISECOND, 0)
+            val today = cal.timeInMillis
+            val starts = (6 downTo 0).map { d -> today - d * 86_400_000L }
+            val fmt = java.text.SimpleDateFormat("EEE", java.util.Locale.getDefault())
+            dayLabels = starts.map { fmt.format(java.util.Date(it)) }
+            newUsersByDay = starts.map { s0 ->
+                users.whereGreaterThanOrEqualTo("joinedAt", Timestamp(java.util.Date(s0)))
+                    .whereLessThan("joinedAt", Timestamp(java.util.Date(s0 + 86_400_000L)))
+                    .count().get(AggregateSource.SERVER).awaitTask().count
+            }
+            newListingsByDay = starts.map { s0 ->
+                listings.whereGreaterThanOrEqualTo("createdAt", Timestamp(java.util.Date(s0)))
+                    .whereLessThan("createdAt", Timestamp(java.util.Date(s0 + 86_400_000L)))
+                    .count().get(AggregateSource.SERVER).awaitTask().count
+            }
+            cats = CATEGORIES.map { c ->
+                c to listings.whereEqualTo("status", "active").whereEqualTo("category", c)
+                    .count().get(AggregateSource.SERVER).awaitTask().count
+            }
         } catch (e: Exception) {
             error = e.message ?: "Couldn't load the numbers."
         }
@@ -967,6 +1071,38 @@ private fun StatsTab(db: FirebaseFirestore) {
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         if (error != null) item { Text(error!!, color = Danger, fontSize = 13.sp) }
+        item {
+            val items = listOf(
+                Triple("Reports", attention["Reports"] ?: 0, "accounts with open reports"),
+                Triple("Verify", attention["Verify"] ?: 0, "verification requests"),
+                Triple("Deletions", attention["Deletions"] ?: 0, "account deletions to clean up")
+            ).filter { it.second > 0 }
+            Column(Modifier.fillMaxWidth().glass(RoundedCornerShape(18.dp), 0.72f).padding(14.dp)) {
+                Text("Needs your attention", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = TextPrimary)
+                Spacer(Modifier.height(6.dp))
+                if (items.isEmpty()) {
+                    Text("All clear. Nothing is waiting for you.", fontSize = 13.sp, color = TextSecondary)
+                }
+                items.forEach { row ->
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 44.dp)
+                            .clickable { onJump(row.first) },
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            row.second.toString() + " " + row.third,
+                            modifier = Modifier.weight(1f),
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = TextPrimary
+                        )
+                        Text("Open \u203A", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Purple)
+                    }
+                }
+            }
+        }
         item { Text("Users", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = TextPrimary) }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -991,6 +1127,34 @@ private fun StatsTab(db: FirebaseFirestore) {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 StatCard("Live listings", v("live"))
                 StatCard("Sold listings", v("sold"))
+            }
+        }
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                StatCard("Featured now", v("featured"))
+                StatCard("Open Wanted requests", v("wanted"))
+            }
+        }
+        if (newUsersByDay.isNotEmpty()) {
+            item { Text("Last 7 days", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = TextPrimary) }
+            item { BarChart("New students", newUsersByDay, dayLabels) }
+            item { BarChart("New listings", newListingsByDay, dayLabels) }
+        }
+        if (cats.isNotEmpty()) {
+            item { Text("Live listings by category", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = TextPrimary) }
+            item {
+                val top = (cats.maxOfOrNull { it.second } ?: 0L).coerceAtLeast(1L)
+                Column(Modifier.fillMaxWidth().glass(RoundedCornerShape(18.dp), 0.72f).padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    cats.sortedByDescending { it.second }.forEach { c ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(c.first, modifier = Modifier.width(112.dp), fontSize = 12.sp, color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Box(Modifier.weight(1f).height(10.dp).clip(RoundedCornerShape(5.dp)).background(Surface2)) {
+                                Box(Modifier.fillMaxWidth(c.second.toFloat() / top.toFloat()).fillMaxHeight().clip(RoundedCornerShape(5.dp)).background(Purple))
+                            }
+                            Text(c.second.toString(), modifier = Modifier.width(36.dp), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = TextPrimary, textAlign = TextAlign.End)
+                        }
+                    }
+                }
             }
         }
         item {
@@ -1583,6 +1747,233 @@ private fun NoticesTab(db: FirebaseFirestore) {
                     minText = ""
                     save(mapOf("minVersion" to 0L), "Forced update is off")
                 })
+            }
+        }
+    }
+}
+
+
+// ---------- Needs-attention counts (the numbers on the tabs) ----------
+
+@Composable
+private fun adminAttention(db: FirebaseFirestore): Map<String, Int> {
+    var reports by remember { mutableStateOf(0) }
+    var verify by remember { mutableStateOf(0) }
+    var deletions by remember { mutableStateOf(0) }
+    DisposableEffect(Unit) {
+        val r1 = db.collection("reports")
+            .orderBy("createdAt", Query.Direction.DESCENDING)
+            .limit(300)
+            .addSnapshotListener { snap, e ->
+                if (e != null) return@addSnapshotListener
+                reports = snap?.documents.orEmpty().map { it.toReport() }
+                    .filter { it.status != "resolved" && it.sellerId.isNotBlank() }
+                    .map { it.sellerId }.distinct().size
+            }
+        val r2 = db.collection("verifyRequests").whereEqualTo("status", "pending")
+            .addSnapshotListener { snap, e ->
+                if (e != null) return@addSnapshotListener
+                verify = snap?.size() ?: 0
+            }
+        val r3 = db.collection("deletionRequests")
+            .orderBy("requestedAt", Query.Direction.DESCENDING)
+            .limit(100)
+            .addSnapshotListener { snap, e ->
+                if (e != null) return@addSnapshotListener
+                deletions = snap?.documents.orEmpty().count { !(it.getBoolean("done") ?: false) }
+            }
+        onDispose {
+            r1.remove()
+            r2.remove()
+            r3.remove()
+        }
+    }
+    return mapOf("Reports" to reports, "Verify" to verify, "Deletions" to deletions)
+}
+
+private fun featuredNote(l: Listing): String {
+    if (l.featuredUntil <= 0L) return ", featured"
+    val left = ((l.featuredUntil - System.currentTimeMillis()) / 86_400_000L).coerceAtLeast(0L)
+    return ", featured, $left days left"
+}
+
+@Composable
+private fun BarChart(title: String, values: List<Long>, labels: List<String>) {
+    val top = (values.maxOrNull() ?: 0L).coerceAtLeast(1L)
+    Column(Modifier.fillMaxWidth().glass(RoundedCornerShape(18.dp), 0.72f).padding(14.dp)) {
+        Text(title, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = TextSecondary)
+        Spacer(Modifier.height(8.dp))
+        Row(
+            Modifier.fillMaxWidth().height(110.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.Bottom
+        ) {
+            values.forEachIndexed { i, v ->
+                Column(
+                    Modifier.weight(1f).fillMaxHeight(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Bottom
+                ) {
+                    Text(v.toString(), fontSize = 11.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+                    Spacer(Modifier.height(2.dp))
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .height((60f * v.toFloat() / top.toFloat()).dp.coerceAtLeast(3.dp))
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(Purple)
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(labels.getOrElse(i) { "" }, fontSize = 10.sp, color = TextSecondary)
+                }
+            }
+        }
+    }
+}
+
+// ---------- Wanted board moderation ----------
+
+@Composable
+private fun WantedAdminTab(db: FirebaseFirestore) {
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    var items by remember { mutableStateOf(emptyList<Wanted>()) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var query by remember { mutableStateOf("") }
+
+    DisposableEffect(Unit) {
+        val reg = db.collection("wanted")
+            .orderBy("createdAt", Query.Direction.DESCENDING)
+            .limit(100)
+            .addSnapshotListener { snap, e ->
+                if (e != null) {
+                    error = e.message
+                    return@addSnapshotListener
+                }
+                items = snap?.documents.orEmpty().map { it.toWanted() }
+            }
+        onDispose { reg.remove() }
+    }
+
+    val shown = items.filter {
+        query.isBlank() || it.title.contains(query, ignoreCase = true) || it.userName.contains(query, ignoreCase = true)
+    }
+    val open = items.count { it.status == "open" }
+
+    LazyColumn(
+        contentPadding = PaddingValues(20.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                modifier = Modifier.fillMaxWidth(),
+                placeholder = { Text("Search by request or student") },
+                singleLine = true,
+                shape = RoundedCornerShape(16.dp),
+                colors = fieldColors()
+            )
+        }
+        item { Text("$open open of ${items.size} recent requests", fontSize = 12.sp, color = TextSecondary) }
+        if (error != null) item { Text(error!!, color = Danger, fontSize = 13.sp) }
+        if (shown.isEmpty() && error == null) {
+            item { EmptyNote("\uD83D\uDD0E", "No requests", "Wanted requests from students show up here so you can remove bad ones.") }
+        }
+        items(shown, key = { it.id }) { w ->
+            Column(Modifier.fillMaxWidth().glass(RoundedCornerShape(18.dp), 0.72f).padding(14.dp)) {
+                Text(w.title, fontWeight = FontWeight.Bold, color = TextPrimary)
+                if (w.details.isNotBlank()) {
+                    Text(w.details, fontSize = 13.sp, color = TextPrimary, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                }
+                Text(
+                    w.userName + ", " + w.campus + ", " + w.status + (if (w.budget > 0L) ", budget " + formatPrice(w.budget.toDouble()) else "") +
+                        (if (w.createdAt > 0L) ", " + timeAgo(w.createdAt) else ""),
+                    fontSize = 11.sp,
+                    color = TextSecondary
+                )
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    AdminPill("Remove", {
+                        scope.launch {
+                            try {
+                                db.collection("wanted").document(w.id).delete().awaitTask()
+                                logAdmin(db, "remove_wanted", w.id, w.title)
+                                toast(context, "Request removed")
+                            } catch (e: Exception) {
+                                toast(context, e.message ?: "Couldn't remove it.")
+                            }
+                        }
+                    }, color = Danger)
+                }
+            }
+        }
+    }
+}
+
+// ---------- Activity log (what you did, and when) ----------
+
+private fun logLabel(a: String): String = when (a) {
+    "ban" -> "Banned an account"
+    "unban" -> "Unbanned an account"
+    "remove_listing" -> "Removed a listing"
+    "restore_listing" -> "Restored a listing"
+    "feature" -> "Featured a listing"
+    "unfeature" -> "Removed a listing from featured"
+    "approve_verify" -> "Verified a student"
+    "reject_verify" -> "Rejected a verification"
+    "revoke_verify" -> "Removed a verified badge"
+    "remove_wanted" -> "Removed a Wanted request"
+    "resolve_reports" -> "Resolved reports"
+    else -> a
+}
+
+@Composable
+private fun LogTab(db: FirebaseFirestore) {
+    var rows by remember { mutableStateOf(emptyList<DocumentSnapshot>()) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    DisposableEffect(Unit) {
+        val reg = db.collection("adminLog")
+            .orderBy("at", Query.Direction.DESCENDING)
+            .limit(80)
+            .addSnapshotListener { snap, e ->
+                if (e != null) {
+                    error = e.message
+                    return@addSnapshotListener
+                }
+                rows = snap?.documents.orEmpty()
+            }
+        onDispose { reg.remove() }
+    }
+
+    LazyColumn(
+        contentPadding = PaddingValues(20.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        item {
+            Text(
+                "The last 80 things done from this panel. It starts filling as soon as you use an action.",
+                fontSize = 12.sp,
+                color = TextSecondary
+            )
+        }
+        if (error != null) item { Text(error!!, color = Danger, fontSize = 13.sp) }
+        if (rows.isEmpty() && error == null) {
+            item { EmptyNote("\uD83D\uDCDD", "Nothing yet", "Bans, removals, features and verifications will be listed here.") }
+        }
+        items(rows, key = { it.id }) { d ->
+            val at = d.safeMillis("at")
+            val detail = d.getString("detail").orEmpty()
+            val target = d.getString("target").orEmpty()
+            Column(Modifier.fillMaxWidth().glass(RoundedCornerShape(18.dp), 0.72f).padding(14.dp)) {
+                Text(logLabel(d.getString("action").orEmpty()), fontWeight = FontWeight.Bold, fontSize = 14.sp, color = TextPrimary)
+                if (detail.isNotBlank()) Text(detail, fontSize = 13.sp, color = TextPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(
+                    (if (target.isNotBlank()) "id " + target.take(6) + ", " else "") + (if (at > 0L) timeAgo(at) else "just now"),
+                    fontSize = 11.sp,
+                    color = TextSecondary
+                )
             }
         }
     }

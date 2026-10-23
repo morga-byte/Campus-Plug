@@ -104,15 +104,18 @@ suspend fun approveVerification(db: FirebaseFirestore, uid: String, name: String
         hashMapOf<String, Any>("name" to name, "verifiedAt" to FieldValue.serverTimestamp())
     ).awaitTask()
     db.collection("verifyRequests").document(uid).update("status", "approved").awaitTask()
+    logAdmin(db, "approve_verify", uid, name)
 }
 
 suspend fun rejectVerification(db: FirebaseFirestore, uid: String) {
     db.collection("verifyRequests").document(uid).update("status", "rejected").awaitTask()
+    logAdmin(db, "reject_verify", uid)
 }
 
 suspend fun revokeVerification(db: FirebaseFirestore, uid: String) {
     db.collection("verifiedUsers").document(uid).delete().awaitTask()
     db.collection("verifyRequests").document(uid).delete().awaitTask()
+    logAdmin(db, "revoke_verify", uid)
 }
 
 // ---------- Student side ----------

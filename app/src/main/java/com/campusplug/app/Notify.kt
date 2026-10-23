@@ -26,6 +26,7 @@ object AppState {
 /** Set when you tap a notification; the app opens that chat as soon as the chat list is loaded. */
 object Nav {
     var pendingChat by mutableStateOf<String?>(null)
+    var pendingListing by mutableStateOf<String?>(null)
 }
 
 object Prefs {
@@ -83,4 +84,46 @@ fun showMessageNotification(context: Context, convoId: String, title: String, bo
         .build()
 
     NotificationManagerCompat.from(context).notify(convoId.hashCode(), notification)
+}
+
+private const val CHANNEL_DEALS = "deals"
+
+/** "Price dropped" notification. Tapping it opens the listing through its share link. */
+fun showPriceDropNotification(context: Context, listingId: String, title: String, body: String) {
+    if (!Prefs.notifyEnabled(context) || !canNotify(context)) return
+
+    val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+    if (Build.VERSION.SDK_INT >= 26) {
+        val channel = NotificationChannel(CHANNEL_DEALS, "Price drops", NotificationManager.IMPORTANCE_DEFAULT)
+        channel.description = "When something you saved gets cheaper"
+        manager.createNotificationChannel(channel)
+    }
+
+    val intent = Intent(
+        Intent.ACTION_VIEW,
+        android.net.Uri.parse("https://" + SHARE_HOST + "/l/" + listingId),
+        context,
+        MainActivity::class.java
+    ).apply {
+        flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+    }
+    val pending = PendingIntent.getActivity(
+        context,
+        listingId.hashCode(),
+        intent,
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+    )
+
+    val notification = NotificationCompat.Builder(context, CHANNEL_DEALS)
+        .setSmallIcon(R.drawable.ic_stat_cp)
+        .setContentTitle(title)
+        .setContentText(body)
+        .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+        .setColor(0xFFFF6A13.toInt())
+        .setAutoCancel(true)
+        .setCategory(NotificationCompat.CATEGORY_PROMO)
+        .setContentIntent(pending)
+        .build()
+
+    NotificationManagerCompat.from(context).notify(listingId.hashCode(), notification)
 }

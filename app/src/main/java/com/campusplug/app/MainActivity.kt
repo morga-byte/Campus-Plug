@@ -27,8 +27,11 @@ class MainActivity : ComponentActivity() {
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         window.statusBarColor = android.graphics.Color.TRANSPARENT
         window.navigationBarColor = android.graphics.Color.TRANSPARENT
-        CpDark.enabled = getSharedPreferences("cp", MODE_PRIVATE).getBoolean("dark", false)
+        CpDark.enabled = getSharedPreferences("cp", MODE_PRIVATE).getBoolean("dark", true)
         Nav.pendingChat = intent?.getStringExtra("openChat")
+        if (savedInstanceState == null) {
+            Nav.pendingListing = listingIdFrom(intent)
+        }
 
         val auth = FirebaseAuth.getInstance()
 
@@ -74,5 +77,16 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         Nav.pendingChat = intent.getStringExtra("openChat")
+        listingIdFrom(intent)?.let { Nav.pendingListing = it }
     }
 }
+
+/** Reads the listing id out of a shared link like https://<SHARE_HOST>/l/<id>. */
+private fun listingIdFrom(intent: Intent?): String? {
+    val u = intent?.data ?: return null
+    if (u.host != SHARE_HOST) return null
+    val seg = u.pathSegments
+    if (seg.size < 2 || seg[0] != "l") return null
+    return seg[1].takeIf { Regex("[A-Za-z0-9]{10,40}").matches(it) }
+}
+
