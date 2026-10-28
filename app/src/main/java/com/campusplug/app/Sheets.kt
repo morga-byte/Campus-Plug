@@ -147,19 +147,6 @@ fun YourListingsContent(user: FirebaseUser) {
                         }
                     )
                 }
-                if (l.status == "sold") {
-                    Text(
-                        "Relist",
-                        color = Purple,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 13.sp,
-                        modifier = Modifier.clickable {
-                            relistListing(db, user, l, l.sellerCampus, false) { ok, msg ->
-                                toast(if (ok) "Relisted. It's live again." else msg)
-                            }
-                        }
-                    )
-                }
                 Text(
                     "Delete",
                     color = Danger,

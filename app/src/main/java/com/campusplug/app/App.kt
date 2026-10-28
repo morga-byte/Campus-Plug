@@ -24,6 +24,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import kotlinx.coroutines.delay
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -43,20 +44,32 @@ fun CampusPlugApp(auth: FirebaseAuth, user: FirebaseUser) {
     val banned = rememberBanned(user.uid)
     var campus by remember(user.uid) { mutableStateOf<String?>(null) }
     var loading by remember(user.uid) { mutableStateOf(true) }
+    var failed by remember(user.uid) { mutableStateOf(false) }
+    var slow by remember(user.uid) { mutableStateOf(false) }
+    var attempt by remember(user.uid) { mutableStateOf(0) }
 
-    LaunchedEffect(user.uid) {
+    LaunchedEffect(user.uid, attempt) {
+        loading = true
+        failed = false
+        slow = false
         db.collection("users").document(user.uid).get()
             .addOnSuccessListener { doc ->
                 campus = doc.getString("university")?.takeIf { it.isNotBlank() }
                 loading = false
             }
-            .addOnFailureListener { loading = false }
+            .addOnFailureListener {
+                failed = true
+                loading = false
+            }
+        delay(9000)
+        if (loading) slow = true
     }
 
     val c = campus
     when {
         banned && !isAdminUser(user) -> BannedScreen { auth.signOut() }
-        loading -> LoadingScreen()
+        loading -> if (slow) SlowStartScreen(false) { attempt += 1 } else LoadingScreen()
+        failed && c == null -> SlowStartScreen(true) { attempt += 1 }
         c == null -> CampusScreen(onPick = { picked ->
             saveCampus(db, user.uid, picked)
             campus = picked
@@ -80,6 +93,7 @@ private sealed interface Sheet {
     object GetVerified : Sheet
     object Wanted : Sheet
     object Dashboard : Sheet
+    object Cart : Sheet
     class Profile(val sellerId: String, val sellerName: String, val campus: String, val from: Listing?) : Sheet
 }
 
@@ -98,6 +112,8 @@ private fun Shell(auth: FirebaseAuth, user: FirebaseUser, campus: String, onCamp
     val blocked = rememberBlocked(user.uid)
     val blockedIds = blocked.map { it.id }.toSet()
     val favoriteIds = rememberFavorites(user.uid)
+    val cart = rememberCart(user.uid)
+    var chatDraft by remember { mutableStateOf("") }
     val verifiedIds = rememberVerifiedIds()
     val appConfig = rememberAppConfig()
     val versionContext = LocalContext.current
@@ -198,6 +214,18 @@ private fun Shell(auth: FirebaseAuth, user: FirebaseUser, campus: String, onCamp
         setFavorite(db, user.uid, l.id, l.id !in favoriteIds)
     }
 
+    fun toggleCart(l: Listing) {
+        if (l.id in cart) {
+            setCartQty(db, user.uid, l.id, 0)
+            toast("Removed from cart")
+        } else {
+            setCartQty(db, user.uid, l.id, 1)
+            toast("Added to cart")
+        }
+    }
+
+    LaunchedEffect(chat) { if (chat == null) chatDraft = "" }
+
     fun messageSeller(l: Listing) {
         startConversation(
             db, user, l,
@@ -266,6 +294,22 @@ private fun Shell(auth: FirebaseAuth, user: FirebaseUser, campus: String, onCamp
             }
         }
 
+        if (cart.isNotEmpty() && (tab == HomeTab.Home || tab == HomeTab.Saved) && sheet == null && chat == null && !showAdmin && !pickCampus) {
+            Box(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 98.dp)) {
+                Text(
+                    "\uD83D\uDED2 Cart \u2022 " + cart.values.sum(),
+                    color = OnBrand,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    modifier = Modifier
+                        .pressScale({ sheet = Sheet.Cart }, 0.95f)
+                        .clip(CircleShape)
+                        .background(BrandBright)
+                        .padding(horizontal = 18.dp, vertical = 11.dp)
+                )
+            }
+        }
+
         FloatingNav(
             tab = tab,
             onTab = { tab = it },
@@ -307,6 +351,7 @@ private fun Shell(auth: FirebaseAuth, user: FirebaseUser, campus: String, onCamp
                         convo = c,
                         me = user,
                         onBack = { chat = null },
+                        draft = chatDraft,
                         onOpenListing = { sheet = Sheet.Detail(it) },
                         onRateSeller = { sheet = Sheet.Profile(c.otherId(user.uid), c.otherName(user.uid), "", null) },
                         onBlock = {
@@ -337,16 +382,8 @@ private fun Shell(auth: FirebaseAuth, user: FirebaseUser, campus: String, onCamp
                         onMessage = { messageSeller(s.listing) },
                         favorite = s.listing.id in favoriteIds,
                         onToggleFavorite = { toggleFavorite(s.listing) },
-                        onRelist = { replace ->
-                            relistListing(db, user, s.listing, campus, replace) { ok, msg ->
-                                toast(
-                                    if (!ok) msg
-                                    else if (replace) "Reposted. It's back at the top of Home."
-                                    else "Relisted. It's live again."
-                                )
-                            }
-                            sheet = null
-                        },
+                        inCart = s.listing.id in cart,
+                        onToggleCart = { toggleCart(s.listing) },
                         onTogglePause = {
                             val nowPaused = !s.listing.paused
                             db.collection("listings").document(s.listing.id).update("paused", nowPaused)
@@ -410,6 +447,21 @@ private fun Shell(auth: FirebaseAuth, user: FirebaseUser, campus: String, onCamp
                         }
                     )
                     }
+                    is Sheet.Cart -> CartContent(
+                        cart = cart,
+                        blockedIds = blockedIds,
+                        onOpen = { sheet = Sheet.Detail(it) },
+                        onChangeQty = { id, q -> setCartQty(db, user.uid, id, q) },
+                        onClear = { clearCart(db, user.uid) },
+                        onMessageSeller = { l, text ->
+                            chatDraft = text
+                            startConversation(
+                                db, user, l,
+                                onReady = { sheet = null; chat = it },
+                                onError = { toast(it) }
+                            )
+                        }
+                    )
                     is Sheet.Sell -> SellContent(campus, user) { sheet = null }
                     is Sheet.Report -> ReportContent(s.listing, user) { sheet = null }
                     is Sheet.MyListings -> YourListingsContent(user)
@@ -425,7 +477,7 @@ private fun Shell(auth: FirebaseAuth, user: FirebaseUser, campus: String, onCamp
                         chatCounts = convoState.items.groupingBy { it.listingId }.eachCount(),
                         onOpen = { sheet = Sheet.Detail(it) }
                     )
-                    is Sheet.EditName -> EditNameContent(user) { sheet = null }
+                    is Sheet.EditName -> EditProfileContent(user) { sheet = null }
                     is Sheet.Blocked -> BlockedContent(user, blocked)
                     is Sheet.About -> AboutContent()
                     is Sheet.DeleteAccount -> DeleteAccountContent(auth, user) { sheet = null }
@@ -476,6 +528,8 @@ private fun FloatingNav(
                 .fillMaxWidth()
                 .height(70.dp)
                 .card(RoundedCornerShape(30.dp))
+                .background(Surface1.copy(alpha = 0.92f), RoundedCornerShape(30.dp))
+                .border(1.dp, Brush.verticalGradient(listOf(GlassEdgeTop, GlassEdgeBottom)), RoundedCornerShape(30.dp))
                 .padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {

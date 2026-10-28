@@ -131,6 +131,7 @@ fun SellerProfileContent(
     }
     Spacer(Modifier.height(14.dp))
 
+    SellerAbout(sellerId, mine)
     if (count == 0) {
         Text("No ratings yet", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = TextSecondary)
     } else {
@@ -280,7 +281,7 @@ fun SellerProfileContent(
             ListRow(onClick = { onOpenListing(l) }, modifier = Modifier.padding(bottom = 10.dp)) {
                 Column(Modifier.weight(1f)) {
                     Text(l.title, fontWeight = FontWeight.Bold, fontSize = 15.sp, color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(formatPrice(l.price), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Purple)
+                    Text(l.priceText(short = true), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Purple)
                 }
                 Text("›", color = TextSecondary, fontSize = 20.sp)
             }

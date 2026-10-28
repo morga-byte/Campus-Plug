@@ -44,7 +44,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 
-const val BUILD_LABEL = "UI build 60"
+const val BUILD_LABEL = "UI build 73"
 
 // ---------- Theme: cream and lavender glass, orange accent, with dark mode ----------
 
@@ -200,7 +200,7 @@ fun shimmerBrush(): Brush {
 
 @Composable
 fun SkeletonTile(modifier: Modifier = Modifier) {
-    Box(modifier.fillMaxWidth().height(230.dp).clip(RoundedCornerShape(24.dp)).background(shimmerBrush()))
+    Box(modifier.fillMaxWidth().height(165.dp).clip(RoundedCornerShape(24.dp)).background(shimmerBrush()))
 }
 
 // ---------- Toast ----------
@@ -637,14 +637,42 @@ fun ListRow(onClick: () -> Unit, modifier: Modifier = Modifier, content: @Compos
 
 @Composable
 fun LoadingScreen() {
+    val t = rememberInfiniteTransition(label = "boot")
+    val breathe by t.animateFloat(
+        initialValue = 0.95f,
+        targetValue = 1.05f,
+        animationSpec = infiniteRepeatable(tween(1100, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "breathe"
+    )
+    val halo by t.animateFloat(
+        initialValue = 0.15f,
+        targetValue = 0.45f,
+        animationSpec = infiniteRepeatable(tween(1100, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "halo"
+    )
+    var shown by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { shown = true }
+    val appear by animateFloatAsState(if (shown) 1f else 0f, tween(500), label = "appear")
     Surface(modifier = Modifier.fillMaxSize().glassBackdrop(), color = Color.Transparent) {
         Column(
-            Modifier.fillMaxSize(),
+            Modifier.fillMaxSize().graphicsLayer { alpha = appear },
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
-            LogoMark(64.dp)
-            Spacer(Modifier.height(24.dp))
+            Box(contentAlignment = Alignment.Center) {
+                Box(
+                    Modifier
+                        .size(150.dp)
+                        .graphicsLayer { scaleX = breathe; scaleY = breathe; alpha = halo }
+                        .background(Brush.radialGradient(listOf(Color(0xFFFF8F45), Color.Transparent)), CircleShape)
+                )
+                Box(Modifier.graphicsLayer { scaleX = breathe; scaleY = breathe }) { LogoMark(72.dp) }
+            }
+            Spacer(Modifier.height(22.dp))
+            Text("Campus Plug", fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = TextPrimary)
+            Spacer(Modifier.height(4.dp))
+            Text("Buy, sell and swap on campus", fontSize = 14.sp, color = TextSecondary)
+            Spacer(Modifier.height(26.dp))
             CircularProgressIndicator(Modifier.size(22.dp), color = Purple, strokeWidth = 2.dp)
         }
     }

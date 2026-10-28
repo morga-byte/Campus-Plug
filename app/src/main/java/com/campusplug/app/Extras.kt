@@ -1,7 +1,6 @@
 package com.campusplug.app
 
 import android.content.Context
-import android.content.Intent
 import androidx.compose.runtime.mutableStateListOf
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseUser
@@ -114,8 +113,7 @@ suspend fun checkSavedPriceDrops(context: Context, db: FirebaseFirestore, ids: S
 const val IMG_PREFIX = "\uD83D\uDCF7 "
 
 /** Short text for chat lists and notifications, so a photo link never shows as a long URL. */
-fun previewText(t: String): String =
-    if (t.startsWith(IMG_PREFIX)) "\uD83D\uDCF7 Photo" else if (t.startsWith(VOICE_PREFIX)) "\uD83C\uDFA4 Voice message" else t
+fun previewText(t: String): String = if (t.startsWith(IMG_PREFIX)) "\uD83D\uDCF7 Photo" else voiceFix(t)
 
 // ---------------------------------------------------------------------------
 /** The last few things this student searched for. Kept on this phone only. */
@@ -198,68 +196,40 @@ fun startWantedChat(
 fun chatImageUrl(text: String): String? =
     if (text.startsWith(IMG_PREFIX)) text.removePrefix(IMG_PREFIX).trim().takeIf { it.startsWith("https://") } else null
 
-// ---------------------------------------------------------------------------
-/** Photos allowed on one listing. Keep in step with the database rules. */
-const val MAX_PHOTOS = 5
-
-/**
- * Posts a copy of a listing as a brand new one (new date, no views, not featured).
- * With replaceOld, the old listing is removed once the new one is live.
- */
-fun relistListing(
-    db: FirebaseFirestore,
-    me: FirebaseUser,
-    l: Listing,
-    campus: String,
-    replaceOld: Boolean,
-    onDone: (Boolean, String) -> Unit
-) {
-    val home = l.sellerCampus.ifBlank { campus }
-    val data = hashMapOf<String, Any>(
-        "title" to l.title,
-        "price" to l.price,
-        "quantity" to (if (l.isService) 1 else l.quantity.coerceAtLeast(1)),
-        "category" to l.category,
-        "description" to l.description,
-        "location" to l.location,
-        "imageUrls" to l.imageUrls,
-        "sellerId" to me.uid,
-        "sellerName" to (me.displayName?.takeIf { it.isNotBlank() } ?: l.sellerName),
-        "sellerUniversityId" to home,
-        "visibleToUniversities" to listOf(home),
-        "crossUniversity" to false,
-        "status" to "active",
-        "createdAt" to FieldValue.serverTimestamp()
-    )
-    if (l.priceUnit.isNotBlank()) data["priceUnit"] = l.priceUnit
-    db.collection("listings").add(data)
-        .addOnSuccessListener { ref ->
-            if (replaceOld) db.collection("listings").document(l.id).delete()
-            onDone(true, ref.id)
+/** Sells [qty] of a listing to one buyer. The listing only closes when none are left. onDone(ok, left). */
+fun sellQuantity(db: FirebaseFirestore, listingId: String, buyerId: String, qty: Int, onDone: (Boolean, Int) -> Unit) {
+    val ref = db.collection("listings").document(listingId)
+    db.runTransaction { tr ->
+        val snap = tr.get(ref)
+        val cur = (snap.getLong("quantity") ?: 1L).toInt()
+        val left = if (cur - qty < 0) 0 else cur - qty
+        val upd = hashMapOf<String, Any>("quantity" to left)
+        if (left == 0) {
+            upd["status"] = "sold"
+            upd["soldAt"] = Timestamp(Date())
         }
-        .addOnFailureListener { onDone(false, it.message ?: "Couldn't repost it. Try again.") }
+        if (buyerId.isNotBlank()) upd["soldTo"] = buyerId
+        tr.update(ref, upd)
+        left
+    }.addOnSuccessListener { onDone(true, it) }
+        .addOnFailureListener { onDone(false, 0) }
 }
 
-// ---------------------------------------------------------------------------
-/** A clock time a few minutes from now, like "Wed 4:30 PM". */
-fun clockIn(minutes: Int): String =
-    java.text.SimpleDateFormat("EEE h:mm a", java.util.Locale.getDefault())
-        .format(java.util.Date(System.currentTimeMillis() + minutes * 60_000L))
-
-/** Opens the share sheet with a safety message for a friend: who, what, where and when. */
-fun shareMeetup(context: Context, otherName: String, l: Listing?, title: String, place: String, time: String) {
-    val text = buildString {
-        append("Safety check-in from Campus Plug\n")
-        append("I'm meeting ").append(otherName).append(" about \"").append(l?.title ?: title).append("\"\n")
-        append("Where: ").append(place).append("\n")
-        append("When: ").append(time).append("\n")
-        if (l != null) append("Listing: ").append(listingLink(l)).append("\n")
-        append("If you don't hear from me afterwards, please call me.")
-    }
-    val send = Intent(Intent.ACTION_SEND).apply {
-        type = "text/plain"
-        putExtra(Intent.EXTRA_TEXT, text)
-    }
-    Track.event("meetup_shared")
-    context.startActivity(Intent.createChooser(send, "Share my meet-up").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+/** One line in the seller's sales log, kept in their own profile: users/{uid}/sales. */
+fun recordSale(db: FirebaseFirestore, sellerId: String, l: Listing, qty: Int, buyerId: String, buyerName: String) {
+    val rec = hashMapOf<String, Any>(
+        "listingId" to l.id,
+        "title" to l.title,
+        "qty" to qty,
+        "unitPrice" to l.price,
+        "total" to (if (l.hasPrice) l.price * qty else 0.0),
+        "buyerId" to buyerId,
+        "buyerName" to buyerName,
+        "at" to Timestamp(Date())
+    )
+    db.collection("users").document(sellerId).collection("sales").add(rec)
 }
+
+/** Voice notes were removed. Old ones are stored as a mic emoji plus a link, so show a short label instead of the link. */
+fun voiceFix(t: String): String =
+    if (t.startsWith("\uD83C\uDFA4") && t.contains("http")) "\uD83C\uDFA4 Voice note (no longer supported)" else t

@@ -5,8 +5,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -39,6 +37,8 @@ fun SellContent(campus: String, me: FirebaseUser, onDone: () -> Unit) {
     var price by remember { mutableStateOf("") }
     var quantity by remember { mutableStateOf("1") }
     var category by remember { mutableStateOf("") }
+    var dealType by remember { mutableStateOf(DEAL_SELL) }
+    var swapFor by remember { mutableStateOf("") }
     var priceUnit by remember { mutableStateOf("") }
     var description by remember { mutableStateOf("") }
     var spot by remember { mutableStateOf("") }
@@ -46,7 +46,7 @@ fun SellContent(campus: String, me: FirebaseUser, onDone: () -> Unit) {
     var loading by remember { mutableStateOf(false) }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
-        if (uri != null && photos.size < MAX_PHOTOS) photos = photos + uri
+        if (uri != null && photos.size < 3) photos = photos + uri
     }
 
     fun post() {
@@ -54,7 +54,9 @@ fun SellContent(campus: String, me: FirebaseUser, onDone: () -> Unit) {
         if (photos.isEmpty()) { toast("Add at least one photo"); return }
         if (category.isBlank()) { toast("Choose a category"); return }
         if (title.isBlank()) { toast("Add a name for your item"); return }
-        if (p == null || p <= 0.0) { toast("Enter a price above zero"); return }
+        val deal = if (canGiveOrSwap(category)) dealType else DEAL_SELL
+        if (deal == DEAL_SWAP && swapFor.isBlank()) { toast("Say what you would like in return"); return }
+        if (deal == DEAL_SELL && (p == null || p <= 0.0)) { toast("Enter a price above zero"); return }
         val countable = category !in NO_STOCK_CATEGORIES
         val q = if (countable) (quantity.toIntOrNull() ?: 0) else 1
         if (q < 1) {
@@ -77,7 +79,7 @@ fun SellContent(campus: String, me: FirebaseUser, onDone: () -> Unit) {
             }
             val listing = hashMapOf<String, Any>(
                 "title" to title.trim(),
-                "price" to p,
+                "price" to (if (deal == DEAL_SELL) (p ?: 0.0) else 0.0),
                 "quantity" to q,
                 "category" to category,
                 "description" to description.trim(),
@@ -92,6 +94,8 @@ fun SellContent(campus: String, me: FirebaseUser, onDone: () -> Unit) {
                 "createdAt" to FieldValue.serverTimestamp()
             )
             if (priceUnit.isNotBlank()) listing["priceUnit"] = priceUnit
+            if (deal != DEAL_SELL) listing["dealType"] = deal
+            if (deal == DEAL_SWAP) listing["swapFor"] = swapFor.trim()
             db.collection("listings").add(listing)
                 .addOnSuccessListener {
                     Track.event("listing_posted", "category" to category)
@@ -109,8 +113,8 @@ fun SellContent(campus: String, me: FirebaseUser, onDone: () -> Unit) {
 
     Text("New listing", fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = TextPrimary)
 
-    Lbl("Photos (add at least 1, up to " + MAX_PHOTOS + ")")
-    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+    Lbl("Photos (add at least 1, up to 3)")
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         photos.forEachIndexed { i, uri ->
             Box(Modifier.size(92.dp)) {
                 LocalImage(uri, Modifier.fillMaxSize().clip(RoundedCornerShape(20.dp)))
@@ -130,7 +134,7 @@ fun SellContent(campus: String, me: FirebaseUser, onDone: () -> Unit) {
                 )
             }
         }
-        if (photos.size < MAX_PHOTOS) {
+        if (photos.size < 3) {
             Column(
                 Modifier
                     .size(92.dp)
@@ -158,8 +162,44 @@ fun SellContent(campus: String, me: FirebaseUser, onDone: () -> Unit) {
         colors = fieldColors()
     )
 
+    Lbl("Category")
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        items(CATEGORIES) { c ->
+            Chip(c, category == c) { category = c; priceUnit = defaultUnit(c); if (!canGiveOrSwap(c)) dealType = DEAL_SELL }
+        }
+    }
+    if (kindOf(category) == Kind.SERVICE) {
+        Spacer(Modifier.height(6.dp))
+        Text(
+            "A service stays listed, so many students can ask. You can pause it when you are fully booked.",
+            fontSize = 12.sp,
+            color = TextSecondary
+        )
+    }
+    if (canGiveOrSwap(category)) {
+        Lbl("How are you letting it go?")
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Chip("Sell", dealType == DEAL_SELL) { dealType = DEAL_SELL }
+            Chip("\uD83C\uDF81 Give away free", dealType == DEAL_FREE) { dealType = DEAL_FREE }
+            Chip("\uD83D\uDD04 Swap", dealType == DEAL_SWAP) { dealType = DEAL_SWAP }
+        }
+        if (dealType == DEAL_SWAP) {
+            Lbl("What would you like in return?")
+            OutlinedTextField(
+                value = swapFor,
+                onValueChange = { if (it.length <= 60) swapFor = it },
+                modifier = Modifier.fillMaxWidth(),
+                placeholder = { Text("e.g. A scientific calculator") },
+                singleLine = true,
+                shape = RoundedCornerShape(18.dp),
+                colors = fieldColors()
+            )
+        }
+        Spacer(Modifier.height(4.dp))
+    }
+    val showPrice = !canGiveOrSwap(category) || dealType == DEAL_SELL
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Bottom) {
-        Column(Modifier.weight(1f)) {
+        if (showPrice) Column(Modifier.weight(1f)) {
             Lbl("Price (KSh)")
             OutlinedTextField(
                 value = price,
@@ -197,20 +237,6 @@ fun SellContent(campus: String, me: FirebaseUser, onDone: () -> Unit) {
         }
     }
 
-    Lbl("Category")
-    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        items(CATEGORIES) { c ->
-            Chip(c, category == c) { category = c; priceUnit = defaultUnit(c) }
-        }
-    }
-    if (kindOf(category) == Kind.SERVICE) {
-        Spacer(Modifier.height(6.dp))
-        Text(
-            "A service stays listed, so many students can ask. You can pause it when you are fully booked.",
-            fontSize = 12.sp,
-            color = TextSecondary
-        )
-    }
     if (unitOptions(category).isNotEmpty()) {
         Lbl("The price is")
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -39,14 +39,14 @@ fun DetailContent(
     onProfile: () -> Unit = {},
     favorite: Boolean = false,
     onToggleFavorite: () -> Unit = {},
+    inCart: Boolean = false,
+    onToggleCart: () -> Unit = {},
     onChangePrice: (Double) -> Unit = {},
-    onTogglePause: () -> Unit = {},
-    onRelist: (Boolean) -> Unit = {}
+    onTogglePause: () -> Unit = {}
 ) {
     val context = LocalContext.current
     var confirmDelete by remember { mutableStateOf(false) }
     var priceDialog by remember { mutableStateOf(false) }
-    var repostConfirm by remember { mutableStateOf(false) }
     var priceText by remember { mutableStateOf("") }
     val photoState = rememberLazyListState()
     var photoViewer by remember { mutableStateOf<Int?>(null) }
@@ -65,20 +65,6 @@ fun DetailContent(
                     )
                 }
             }
-        }
-        if (l.imageUrls.size > 1) {
-            Text(
-                (photoState.firstVisibleItemIndex + 1).toString() + " / " + l.imageUrls.size,
-                color = Color.White,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(10.dp)
-                    .clip(CircleShape)
-                    .background(Color(0x99000000))
-                    .padding(horizontal = 10.dp, vertical = 4.dp)
-            )
         }
         if (l.status == "sold") {
             Box(
@@ -153,8 +139,14 @@ fun DetailContent(
     ) {
         if (l.sellerCampus.isNotBlank()) InfoPill("\uD83D\uDCCD " + l.sellerCampus, CardBg, TextPrimary, Modifier.weight(1f, fill = false))
         InfoPill(l.category.substringBefore(' '), CardBg, TextPrimary)
+        l.dealBadge()?.let { InfoPill(it, Color(0xFFBFF3D3), OnBrand) }
         if (l.isFeatured && l.status != "sold") InfoPill("\u2605 Featured", Color(0xFFFFE08A), OnBrand)
         if (l.priceDropped && l.status != "sold") InfoPill("\u2193 Price dropped", Color(0xFFBFF3D3), OnBrand)
+    }
+
+    if (l.isSwap && l.swapFor.isNotBlank()) {
+        Lbl("Looking to swap for")
+        Row { Chip("\uD83D\uDD04 " + l.swapFor, true) {} }
     }
 
     if (l.description.isNotBlank()) {
@@ -231,23 +223,18 @@ fun DetailContent(
                 PrimaryButton(closeActionLabel(l.category), onSold, Modifier.fillMaxWidth())
             }
             Spacer(Modifier.height(10.dp))
-            GhostButton("Change price", { priceText = l.price.toLong().toString(); priceDialog = true }, Modifier.fillMaxWidth())
-            Spacer(Modifier.height(10.dp))
-        }
-        if (l.status == "sold") {
-            PrimaryButton(
-                if (l.kind == Kind.HOUSING) "Relist this room" else "Relist this item",
-                { onRelist(false) },
-                Modifier.fillMaxWidth()
-            )
-            Spacer(Modifier.height(10.dp))
-        } else if (l.status == "active" && System.currentTimeMillis() - l.createdAt > 7L * 86_400_000L) {
-            GhostButton("Repost to the top", { repostConfirm = true }, Modifier.fillMaxWidth())
-            Spacer(Modifier.height(10.dp))
+            if (l.hasPrice) {
+                GhostButton("Change price", { priceText = l.price.toLong().toString(); priceDialog = true }, Modifier.fillMaxWidth())
+                Spacer(Modifier.height(10.dp))
+            }
         }
         GhostButton("Delete listing", { confirmDelete = true }, Modifier.fillMaxWidth(), Danger)
     } else {
         PrimaryButton(if (l.isService) "Chat about this service" else "Chat with seller", onMessage, Modifier.fillMaxWidth())
+        if (l.canCart) {
+            Spacer(Modifier.height(10.dp))
+            GhostButton(if (inCart) "\u2713 In your cart. Tap to remove" else "\uD83D\uDED2 Add to cart", onToggleCart, Modifier.fillMaxWidth(), Purple)
+        }
     }
     if (!mine) {
         Spacer(Modifier.height(10.dp))
@@ -284,23 +271,6 @@ fun DetailContent(
 
     val openPhoto = photoViewer
     if (openPhoto != null) PhotoViewer(l.imageUrls, openPhoto) { photoViewer = null }
-
-    if (repostConfirm) {
-        AlertDialog(
-            onDismissRequest = { repostConfirm = false },
-            confirmButton = { TextButton(onClick = { repostConfirm = false; onRelist(true) }) { Text("Repost") } },
-            dismissButton = { TextButton(onClick = { repostConfirm = false }) { Text("Cancel") } },
-            title = { Text("Repost to the top?") },
-            text = {
-                Text(
-                    "Your listing is posted again as new, and this one is removed. Your chats stay." +
-                        if (l.isFeatured) " It will lose its Featured badge." else "",
-                    fontSize = 14.sp
-                )
-            },
-            containerColor = Surface1
-        )
-    }
 
     if (priceDialog) {
         val newPrice = priceText.toLongOrNull() ?: 0L

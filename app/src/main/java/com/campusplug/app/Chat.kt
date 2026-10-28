@@ -1,8 +1,6 @@
 package com.campusplug.app
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -22,15 +20,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.window.Dialog
 import kotlinx.coroutines.launch
-import android.Manifest
-import android.content.pm.PackageManager
-import androidx.core.content.ContextCompat
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.font.FontStyle
-import kotlinx.coroutines.delay
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -185,11 +174,11 @@ fun InboxScreen(
 }
 
 @Composable
-fun ChatScreen(convo: Conversation, me: FirebaseUser, onBack: () -> Unit, onBlock: () -> Unit, onOpenListing: (Listing) -> Unit = {}, onRateSeller: () -> Unit = {}) {
+fun ChatScreen(convo: Conversation, me: FirebaseUser, onBack: () -> Unit, onBlock: () -> Unit, onOpenListing: (Listing) -> Unit = {}, onRateSeller: () -> Unit = {}, draft: String = "") {
     val db = remember { FirebaseFirestore.getInstance() }
     val convoRef = remember(convo.id) { db.collection("conversations").document(convo.id) }
     var messages by remember { mutableStateOf(emptyList<ChatMessage>()) }
-    var text by remember { mutableStateOf("") }
+    var text by remember(convo.id) { mutableStateOf(draft) }
     val listState = rememberLazyListState()
     val other = convo.otherName(me.uid)
     var menuOpen by remember { mutableStateOf(false) }
@@ -208,11 +197,7 @@ fun ChatScreen(convo: Conversation, me: FirebaseUser, onBack: () -> Unit, onBloc
                         it.id,
                         it.getString("senderId") ?: "",
                         it.getString("text") ?: "",
-                        it.millis("createdAt"),
-                        it.getString("replyTo") ?: "",
-                        it.getString("replyText") ?: "",
-                        it.getString("replyFrom") ?: "",
-                        it.getBoolean("deleted") ?: false
+                        it.millis("createdAt")
                     )
                 }
             }
@@ -228,23 +213,17 @@ fun ChatScreen(convo: Conversation, me: FirebaseUser, onBack: () -> Unit, onBloc
         convoRef.update("reads.${me.uid}", FieldValue.serverTimestamp())
     }
 
-    var replyingTo by remember { mutableStateOf<ChatMessage?>(null) }
-
     fun sendRaw(t: String) {
         val msgRef = convoRef.collection("messages").document()
-        val data = hashMapOf<String, Any>(
-            "senderId" to me.uid,
-            "text" to t,
-            "createdAt" to FieldValue.serverTimestamp()
-        )
-        replyingTo?.let { r ->
-            data["replyTo"] = r.id
-            data["replyText"] = previewText(r.text).take(80)
-            data["replyFrom"] = r.senderId
-        }
-        replyingTo = null
         db.batch()
-            .set(msgRef, data)
+            .set(
+                msgRef,
+                hashMapOf<String, Any>(
+                    "senderId" to me.uid,
+                    "text" to t,
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            )
             .update(
                 convoRef,
                 hashMapOf<String, Any>(
@@ -265,23 +244,6 @@ fun ChatScreen(convo: Conversation, me: FirebaseUser, onBack: () -> Unit, onBloc
         sendRaw(t)
     }
 
-    // "Delete for everyone": the message stays as a quiet line so the chat doesn't jump around.
-    fun deleteMessage(m: ChatMessage) {
-        convoRef.collection("messages").document(m.id)
-            .update(
-                mapOf<String, Any>(
-                    "text" to "This message was deleted",
-                    "deleted" to true,
-                    "replyTo" to "",
-                    "replyText" to ""
-                )
-            )
-            .addOnFailureListener { toast(it.message ?: "Couldn't delete it. Try again.") }
-        if (messages.lastOrNull()?.id == m.id) {
-            convoRef.update("lastMessage", "This message was deleted")
-        }
-    }
-
     if (confirmBlock) {
         AlertDialog(
             onDismissRequest = { confirmBlock = false },
@@ -297,9 +259,6 @@ fun ChatScreen(convo: Conversation, me: FirebaseUser, onBack: () -> Unit, onBloc
 
     var tipOpen by rememberSaveable { mutableStateOf(true) }
     var offerOpen by remember { mutableStateOf(false) }
-    var meetOpen by remember { mutableStateOf(false) }
-    var meetPlace by remember { mutableStateOf("") }
-    var meetTime by remember { mutableStateOf("") }
     var offerText by remember { mutableStateOf("") }
     var listing by remember(convo.listingId) { mutableStateOf<Listing?>(null) }
     LaunchedEffect(convo.listingId) {
@@ -320,12 +279,10 @@ fun ChatScreen(convo: Conversation, me: FirebaseUser, onBack: () -> Unit, onBloc
         onDispose { reg.remove() }
     }
     var jobDone by remember(convo.id) { mutableStateOf(convo.completedAt > 0L) }
-    var otherReadAt by remember(convo.id) { mutableStateOf(0L) }
     DisposableEffect(convo.id) {
         val reg = convoRef.addSnapshotListener { d, e ->
             if (e != null || d == null) return@addSnapshotListener
             jobDone = try { d.millis("completedAt") > 0L } catch (x: Exception) { false }
-            otherReadAt = try { d.millis("reads." + convo.otherId(me.uid)) } catch (x: Exception) { 0L }
         }
         onDispose { reg.remove() }
     }
@@ -341,58 +298,6 @@ fun ChatScreen(convo: Conversation, me: FirebaseUser, onBack: () -> Unit, onBloc
         listOf("Is it still available?", "Can we meet at the Library?", "Can you do a lower price?", "On my way")
     else
         listOf("Yes, it's still available", "I can meet at the Library", "Sorry, it's sold", "On my way")
-
-    if (meetOpen) {
-        val shareCtx = LocalContext.current
-        AlertDialog(
-            onDismissRequest = { meetOpen = false },
-            confirmButton = {
-                TextButton(
-                    enabled = meetPlace.isNotBlank() && meetTime.isNotBlank(),
-                    onClick = {
-                        meetOpen = false
-                        shareMeetup(shareCtx, other, listing, convo.listingTitle, meetPlace.trim(), meetTime.trim())
-                    }
-                ) { Text("Share") }
-            },
-            dismissButton = { TextButton(onClick = { meetOpen = false }) { Text("Cancel") } },
-            title = { Text("Share my meet-up") },
-            text = {
-                Column {
-                    Text(
-                        "Send the details to a friend through WhatsApp, SMS or any app, so someone knows where you are.",
-                        fontSize = 13.sp,
-                        color = TextSecondary
-                    )
-                    Spacer(Modifier.height(12.dp))
-                    Text("Where", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = TextSecondary)
-                    OutlinedTextField(
-                        value = meetPlace,
-                        onValueChange = { if (it.length <= 60) meetPlace = it },
-                        singleLine = true,
-                        placeholder = { Text("e.g. Library entrance") },
-                        shape = RoundedCornerShape(18.dp)
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    Text("When", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = TextSecondary)
-                    Spacer(Modifier.height(6.dp))
-                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Chip("In 30 min", false) { meetTime = clockIn(30) }
-                        Chip("In 1 hour", false) { meetTime = clockIn(60) }
-                        Chip("In 2 hours", false) { meetTime = clockIn(120) }
-                    }
-                    OutlinedTextField(
-                        value = meetTime,
-                        onValueChange = { if (it.length <= 40) meetTime = it },
-                        singleLine = true,
-                        placeholder = { Text("e.g. Today 4pm") },
-                        shape = RoundedCornerShape(18.dp)
-                    )
-                }
-            },
-            containerColor = Surface1
-        )
-    }
 
     if (offerOpen) {
         val amount = offerText.toLongOrNull() ?: 0L
@@ -438,93 +343,6 @@ fun ChatScreen(convo: Conversation, me: FirebaseUser, onBack: () -> Unit, onBloc
             }
         }
     }
-    val clipboard = LocalClipboardManager.current
-    var menuMsg by remember { mutableStateOf<String?>(null) }
-    var deleteTarget by remember { mutableStateOf<ChatMessage?>(null) }
-    val lastMineId = messages.lastOrNull { it.senderId == me.uid }?.id
-
-    // Voice messages: tap the microphone, speak, tap send.
-    val recorder = remember { VoiceRecorder(chatCtx) }
-    var recording by remember { mutableStateOf(false) }
-    var recSeconds by remember { mutableStateOf(0) }
-
-    fun sendVoice() {
-        recording = false
-        val rec = recorder.finish()
-        if (rec == null) {
-            toast("That was too short. Speak a little longer.")
-            return
-        }
-        uploading = true
-        chatScope.launch {
-            val url = uploadAudio(rec.first)
-            rec.first.delete()
-            uploading = false
-            if (url != null) sendRaw(VOICE_PREFIX + url + " " + rec.second)
-            else toast("Couldn't send the voice message. " + lastUploadError)
-        }
-    }
-
-    fun cancelVoice() {
-        recording = false
-        recorder.cancel()
-    }
-
-    val micPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) {
-            if (recorder.start()) {
-                recSeconds = 0
-                recording = true
-            } else {
-                toast("Couldn't start recording.")
-            }
-        } else {
-            toast("Allow the microphone to send voice messages.")
-        }
-    }
-
-    fun startVoice() {
-        if (ContextCompat.checkSelfPermission(chatCtx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-            if (recorder.start()) {
-                recSeconds = 0
-                recording = true
-            } else {
-                toast("Couldn't start recording.")
-            }
-        } else {
-            micPermission.launch(Manifest.permission.RECORD_AUDIO)
-        }
-    }
-
-    LaunchedEffect(recording) {
-        if (recording) {
-            while (recSeconds < 120) {
-                delay(1000)
-                recSeconds++
-            }
-            if (recording) sendVoice()
-        }
-    }
-
-    DisposableEffect(Unit) {
-        onDispose {
-            VoicePlayer.stop()
-            recorder.cancel()
-        }
-    }
-
-    if (deleteTarget != null) {
-        val target = deleteTarget!!
-        AlertDialog(
-            onDismissRequest = { deleteTarget = null },
-            confirmButton = { TextButton(onClick = { deleteMessage(target); deleteTarget = null }) { Text("Delete", color = Danger) } },
-            dismissButton = { TextButton(onClick = { deleteTarget = null }) { Text("Cancel") } },
-            title = { Text("Delete this message?") },
-            text = { Text("It is removed for both of you.", fontSize = 14.sp) },
-            containerColor = Surface1
-        )
-    }
-
     val bigPhoto = viewer
     if (bigPhoto != null) {
         val allPhotos = messages.mapNotNull { chatImageUrl(it.text) }
@@ -570,15 +388,6 @@ fun ChatScreen(convo: Conversation, me: FirebaseUser, onBack: () -> Unit, onBloc
             Box {
                 EmojiCircle("⋮", "More", { menuOpen = true })
                 DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                    DropdownMenuItem(
-                        text = { Text("Share my meet-up") },
-                        onClick = {
-                            menuOpen = false
-                            meetPlace = listing?.location.orEmpty()
-                            meetTime = clockIn(60)
-                            meetOpen = true
-                        }
-                    )
                     DropdownMenuItem(
                         text = { Text("Block $other", color = Danger) },
                         onClick = { menuOpen = false; confirmBlock = true }
@@ -673,29 +482,9 @@ fun ChatScreen(convo: Conversation, me: FirebaseUser, onBack: () -> Unit, onBloc
             }
         }
         if (l != null && !l.isService && l.sellerId == me.uid && l.status != "sold" && l.status != "removed") {
-            Text(
-                if (l.kind == Kind.HOUSING) "Mark as taken by $other" else "Mark as sold to $other",
-                color = OnBrand,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.ExtraBold,
-                modifier = Modifier
-                    .padding(horizontal = 14.dp)
-                    .padding(top = 10.dp)
-                    .heightIn(min = 44.dp)
-                    .pressScale({
-                        markListingSold(db, l.id, convo.buyerId) { ok ->
-                            if (ok) {
-                                listing = l.copy(status = "sold", soldTo = convo.buyerId)
-                                toast("Marked as sold")
-                            } else toast("Couldn't update it. Try again.")
-                        }
-                    }, 0.97f)
-                    .clip(CircleShape)
-                    .background(BrandBright)
-                    .padding(horizontal = 20.dp, vertical = 12.dp)
-            )
+            SellButton(l, convo, me.uid, other) { listing = it }
         }
-        if (l != null && iAmBuyer && ((l.status == "sold" && l.soldTo == me.uid) || (l.isService && jobDone))) {
+        if (l != null && iAmBuyer && (l.soldTo == me.uid || (l.isService && jobDone))) {
             Row(
                 Modifier
                     .fillMaxWidth()
@@ -761,27 +550,6 @@ fun ChatScreen(convo: Conversation, me: FirebaseUser, onBack: () -> Unit, onBloc
             }
         }
 
-        if (!isWanted && messages.isNotEmpty()) {
-            Text(
-                "\uD83D\uDCCD Share my meet-up with a friend",
-                color = TextPrimary,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier
-                    .padding(horizontal = 14.dp)
-                    .padding(top = 8.dp)
-                    .heightIn(min = 44.dp)
-                    .pressScale({
-                        meetPlace = listing?.location.orEmpty()
-                        meetTime = clockIn(60)
-                        meetOpen = true
-                    }, 0.97f)
-                    .card(CircleShape, shadow = false)
-                    .padding(horizontal = 16.dp, vertical = 10.dp)
-                    .wrapContentSize(Alignment.Center)
-            )
-        }
-
         LazyColumn(
             state = listState,
             modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -812,31 +580,16 @@ fun ChatScreen(convo: Conversation, me: FirebaseUser, onBack: () -> Unit, onBloc
                         }
                     }
                     val imgUrl = if (m.text.startsWith(IMG_PREFIX)) m.text.removePrefix(IMG_PREFIX).trim().takeIf { it.startsWith("https://") } else null
-                    val voice = voiceNoteOf(m.text)
-                    val offer = if (imgUrl == null && voice == null) offerAmount(m.text, OFFER_PREFIX) else null
-                    Box {
+                    val offer = if (imgUrl == null) offerAmount(m.text, OFFER_PREFIX) else null
                     if (imgUrl != null) {
                         RemoteImage(
                             imgUrl,
                             Modifier
                                 .size(220.dp, 165.dp)
                                 .clip(RoundedCornerShape(22.dp))
-                                .pointerInput(imgUrl) {
-                                    detectTapGestures(
-                                        onTap = { viewer = imgUrl },
-                                        onLongPress = { if (!m.deleted) menuMsg = m.id }
-                                    )
-                                },
+                                .pressScale({ viewer = imgUrl }, 0.98f),
                             600,
                             450
-                        )
-                    } else if (voice != null) {
-                        VoiceBubble(
-                            voice,
-                            mine,
-                            Modifier.pointerInput(m.id) {
-                                detectTapGestures(onLongPress = { if (!m.deleted) menuMsg = m.id })
-                            }
                         )
                     } else if (offer != null) {
                         val later = messages.drop(i + 1)
@@ -863,92 +616,27 @@ fun ChatScreen(convo: Conversation, me: FirebaseUser, onBack: () -> Unit, onBloc
                     val bottom = if (groupEnd) 26.dp else 8.dp
                     val shape = if (mine) RoundedCornerShape(topStart = 26.dp, topEnd = top, bottomEnd = bottom, bottomStart = 26.dp)
                     else RoundedCornerShape(topStart = top, topEnd = 26.dp, bottomEnd = 26.dp, bottomStart = bottom)
-                    Column(
-                        Modifier
+                    Text(
+                        voiceFix(m.text),
+                        color = if (mine) OnBrand else TextPrimary,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Medium,
+                        lineHeight = 22.sp,
+                        modifier = Modifier
                             .widthIn(max = 290.dp)
                             .then(
-                                if (mine && !m.deleted) Modifier
+                                if (mine) Modifier
                                     .shadow(12.dp, shape, ambientColor = Color(0xFFFF6A13).copy(alpha = 0.45f), spotColor = Color(0xFFFF6A13).copy(alpha = 0.55f))
                                     .clip(shape)
                                     .background(BrandBright)
                                 else Modifier.card(shape, shadow = false)
                             )
-                            .pointerInput(m.id) {
-                                detectTapGestures(onLongPress = { if (!m.deleted) menuMsg = m.id })
-                            }
                             .padding(horizontal = 18.dp, vertical = 12.dp)
-                    ) {
-                        if (m.replyTo.isNotBlank() && !m.deleted) {
-                            Row(
-                                Modifier
-                                    .padding(bottom = 6.dp)
-                                    .pointerInput(m.replyTo) {
-                                        detectTapGestures(onTap = {
-                                            val idx = messages.indexOfFirst { it.id == m.replyTo }
-                                            if (idx >= 0) chatScope.launch { listState.animateScrollToItem(idx) }
-                                        })
-                                    },
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Box(
-                                    Modifier
-                                        .width(3.dp)
-                                        .height(30.dp)
-                                        .clip(CircleShape)
-                                        .background(if (mine) OnBrand.copy(alpha = 0.55f) else Purple)
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                Column {
-                                    Text(
-                                        if (m.replyFrom == me.uid) "You" else other,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (mine) OnBrand else Purple
-                                    )
-                                    Text(
-                                        m.replyText,
-                                        fontSize = 12.sp,
-                                        color = if (mine) OnBrand else TextSecondary,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-                        }
-                        Text(
-                            m.text,
-                            color = if (m.deleted) TextSecondary else if (mine) OnBrand else TextPrimary,
-                            fontSize = 16.sp,
-                            fontWeight = if (m.deleted) FontWeight.Normal else FontWeight.Medium,
-                            fontStyle = if (m.deleted) FontStyle.Italic else FontStyle.Normal,
-                            lineHeight = 22.sp
-                        )
-                    }
-                    }
-                    DropdownMenu(expanded = menuMsg == m.id, onDismissRequest = { menuMsg = null }) {
-                        DropdownMenuItem(text = { Text("Reply") }, onClick = { replyingTo = m; menuMsg = null })
-                        if (imgUrl == null && voice == null && offer == null) {
-                            DropdownMenuItem(
-                                text = { Text("Copy") },
-                                onClick = {
-                                    clipboard.setText(AnnotatedString(m.text))
-                                    menuMsg = null
-                                    toast("Copied")
-                                }
-                            )
-                        }
-                        if (mine) {
-                            DropdownMenuItem(
-                                text = { Text("Delete", color = Danger) },
-                                onClick = { deleteTarget = m; menuMsg = null }
-                            )
-                        }
-                    }
+                    )
                     }
                     if (groupEnd) {
                         Text(
-                            java.text.SimpleDateFormat("h:mm a", java.util.Locale.getDefault()).format(java.util.Date(t)) +
-                                (if (mine && m.id == lastMineId && !m.deleted) (if (otherReadAt >= t) "  \u00B7  Seen" else "  \u00B7  Sent") else ""),
+                            java.text.SimpleDateFormat("h:mm a", java.util.Locale.getDefault()).format(java.util.Date(t)),
                             fontSize = 11.sp,
                             color = TextSecondary,
                             modifier = Modifier.padding(top = 3.dp, start = 6.dp, end = 6.dp)
@@ -958,48 +646,12 @@ fun ChatScreen(convo: Conversation, me: FirebaseUser, onBack: () -> Unit, onBloc
             }
         }
 
-        val replyTarget = replyingTo
-        if (replyTarget != null) {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp)
-                    .padding(bottom = 6.dp)
-                    .card(RoundedCornerShape(18.dp), shadow = false)
-                    .padding(start = 14.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(Modifier.width(3.dp).height(32.dp).clip(CircleShape).background(Purple))
-                Spacer(Modifier.width(10.dp))
-                Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
-                    Text(
-                        "Replying to " + (if (replyTarget.senderId == me.uid) "yourself" else other),
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Purple
-                    )
-                    Text(
-                        previewText(replyTarget.text),
-                        fontSize = 13.sp,
-                        color = TextSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                Box(
-                    Modifier.size(44.dp).pressScale({ replyingTo = null }, 0.9f),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text("\u2715", color = TextSecondary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                }
-            }
-        }
-        if (text.isEmpty() && !recording) {
+        if (text.isEmpty()) {
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 14.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                if (iAmBuyer && l != null && l.status != "sold" && l.status != "removed") {
+                if (iAmBuyer && l != null && l.hasPrice && l.status != "sold" && l.status != "removed") {
                     item {
                         Text(
                             if (l.kind == Kind.SERVICE || l.kind == Kind.HOUSING) "\uD83D\uDCB0 Offer a price" else "\uD83D\uDCB0 Make an offer",
@@ -1020,46 +672,7 @@ fun ChatScreen(convo: Conversation, me: FirebaseUser, onBack: () -> Unit, onBloc
             }
         }
         val canSend = text.isNotBlank()
-        if (recording) {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 10.dp)
-                    .card(RoundedCornerShape(30.dp))
-                    .padding(8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(
-                    Modifier
-                        .size(52.dp)
-                        .pressScale({ cancelVoice() }, 0.9f)
-                        .semantics { contentDescription = "Cancel the recording" },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text("\u2715", color = TextSecondary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                }
-                Box(Modifier.size(10.dp).clip(CircleShape).background(Danger))
-                Text(
-                    "Recording  " + clock(recSeconds),
-                    modifier = Modifier.weight(1f),
-                    color = TextPrimary,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Box(
-                    Modifier
-                        .size(52.dp)
-                        .pressScale({ sendVoice() }, 0.9f)
-                        .clip(RoundedCornerShape(26.dp))
-                        .background(BrandBright)
-                        .semantics { contentDescription = "Send the voice message" },
-                    contentAlignment = Alignment.Center
-                ) {
-                    LineIcon(2, OnBrand, 24.dp)
-                }
-            }
-        } else Row(
+        Row(
             Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 14.dp, vertical = 10.dp)
@@ -1100,14 +713,15 @@ fun ChatScreen(convo: Conversation, me: FirebaseUser, onBack: () -> Unit, onBloc
             Box(
                 Modifier
                     .size(52.dp)
-                    .pressScale({ if (canSend) send() else startVoice() }, 0.9f)
+                    .alpha(if (canSend) 1f else 0.45f)
+                    .then(if (canSend) Modifier.pressScale({ send() }, 0.9f) else Modifier)
                     .shadow(10.dp, RoundedCornerShape(26.dp), ambientColor = Color(0xFFFF6A13).copy(alpha = 0.4f), spotColor = Color(0xFFFF6A13).copy(alpha = 0.5f))
                     .clip(RoundedCornerShape(26.dp))
                     .background(BrandBright)
                     .semantics { contentDescription = "Send" },
                 contentAlignment = Alignment.Center
             ) {
-                LineIcon(if (canSend) 2 else 4, OnBrand, 24.dp)
+                LineIcon(2, OnBrand, 24.dp)
             }
         }
     }
@@ -1139,12 +753,6 @@ private fun LineIcon(kind: Int, color: Color, iconSize: androidx.compose.ui.unit
                 p.cubicTo(20f * u, 17f * u, 16f * u, 20f * u, 12f * u, 21f * u)
                 p.cubicTo(8f * u, 20f * u, 4f * u, 17f * u, 4f * u, 12f * u)
                 p.lineTo(4f * u, 6f * u); p.close()
-            }
-            4 -> {
-                p.addRoundRect(androidx.compose.ui.geometry.RoundRect(9f * u, 3f * u, 15f * u, 14f * u, 3f * u, 3f * u))
-                p.moveTo(6f * u, 11f * u); p.cubicTo(6f * u, 17f * u, 18f * u, 17f * u, 18f * u, 11f * u)
-                p.moveTo(12f * u, 16f * u); p.lineTo(12f * u, 20f * u)
-                p.moveTo(9f * u, 20f * u); p.lineTo(15f * u, 20f * u)
             }
             3 -> {
                 p.addRect(androidx.compose.ui.geometry.Rect(3f * u, 5f * u, 21f * u, 19f * u))

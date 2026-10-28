@@ -12,7 +12,7 @@ fun listingLink(l: Listing): String = "https://$SHARE_HOST/l/${l.id}"
 fun shareText(l: Listing): String {
     val sb = StringBuilder()
     sb.append("🛒 ").append(l.title.trim()).append('\n')
-    sb.append("💰 ").append(formatPrice(l.price)).append('\n')
+    sb.append(if (l.hasPrice) "💰 " else "🎁 ").append(l.priceText()).append(if (l.isSwap && l.swapFor.isNotBlank()) " for " + l.swapFor.trim() else "").append('\n')
     if (l.location.isNotBlank()) sb.append("📍 ").append(l.location.trim()).append('\n')
     sb.append('\n').append(listingLink(l)).append('\n')
     sb.append("\nOn Campus Plug, the student marketplace.")

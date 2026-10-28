@@ -32,7 +32,11 @@ data class Listing(
     /** "per hour", "per month" ... for services and rooms. */
     val priceUnit: String = "",
     val sellerCampus: String = "",
-    val quantity: Int = 1
+    val quantity: Int = 1,
+    /** "sell" (default), "free" (given away) or "swap" (traded for something). */
+    val dealType: String = DEAL_SELL,
+    /** Swap: what the owner would like in return. */
+    val swapFor: String = ""
 )
 
 /** Featured, and not past its end date (no end date means it stays featured). */
@@ -70,17 +74,16 @@ data class Conversation(
     fun otherId(myUid: String) = if (myUid == sellerId) buyerId else sellerId
 }
 
-data class ChatMessage(
-    val id: String,
-    val senderId: String,
-    val text: String,
-    val createdAt: Long,
-    /** The message this one answers: its id, a short preview and who wrote it. */
-    val replyTo: String = "",
-    val replyText: String = "",
-    val replyFrom: String = "",
-    val deleted: Boolean = false
-)
+data class ChatMessage(val id: String, val senderId: String, val text: String, val createdAt: Long)
+
+const val DEAL_SELL = "sell"
+const val DEAL_FREE = "free"
+const val DEAL_SWAP = "swap"
+
+val Listing.isFree: Boolean get() = dealType == DEAL_FREE
+val Listing.isSwap: Boolean get() = dealType == DEAL_SWAP
+/** Free and swap listings carry no price, so offers and price changes do not apply. */
+val Listing.hasPrice: Boolean get() = !isFree && !isSwap
 
 val SPOTS = listOf("Main gate", "Library", "Cafeteria", "Student centre")
 
@@ -141,7 +144,9 @@ fun DocumentSnapshot.toListing() = Listing(
     paused = getBoolean("paused") ?: false,
     priceUnit = getString("priceUnit") ?: "",
     sellerCampus = getString("sellerUniversityId") ?: "",
-    quantity = (getLong("quantity") ?: 1L).toInt().let { q -> if (getString("category") == "Services") 1 else q }
+    quantity = (getLong("quantity") ?: 1L).toInt().let { q -> if (getString("category") == "Services") 1 else q },
+    dealType = (getString("dealType") ?: DEAL_SELL).let { if (it == DEAL_FREE || it == DEAL_SWAP) it else DEAL_SELL },
+    swapFor = getString("swapFor") ?: ""
 )
 
 fun DocumentSnapshot.toConversation(myUid: String = "") = Conversation(

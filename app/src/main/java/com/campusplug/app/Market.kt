@@ -114,6 +114,7 @@ fun MarketScreen(
     var deals by remember { mutableStateOf(emptyList<BrandDeal>()) }
     var query by remember { mutableStateOf("") }
     var category by remember { mutableStateOf<String?>(null) }
+    var dealFilter by remember { mutableStateOf<String?>(null) } // null = all, DEAL_FREE, DEAL_SWAP
     var sort by remember { mutableStateOf(0) } // 0 newest, 1 cheapest first, 2 priciest first
     var minPrice by remember { mutableStateOf("") }
     var maxPrice by remember { mutableStateOf("") }
@@ -177,6 +178,7 @@ fun MarketScreen(
         (lowPrice == null || l.price >= lowPrice) &&
             (highPrice == null || l.price <= highPrice) &&
             (category == null || l.category == category) &&
+            (dealFilter == null || l.dealType == dealFilter) &&
             (query.isBlank() ||
                 l.title.contains(query, ignoreCase = true) ||
                 l.description.contains(query, ignoreCase = true))
@@ -219,7 +221,7 @@ fun MarketScreen(
         recentItems = recentKey.mapNotNull { found[it] }
     }
     val recentShown = recentItems.filter { it.status != "sold" && it.status != "removed" && !it.paused && it.sellerId !in blockedIds }
-    val filtering = category != null || query.isNotBlank() || activeFilters > 0
+    val filtering = category != null || dealFilter != null || query.isNotBlank() || activeFilters > 0
 
     LaunchedEffect(Unit) { SearchHistory.load(context) }
     // Remember a search once the student pauses typing.
@@ -299,7 +301,7 @@ fun MarketScreen(
         featuredNow.take(2).forEach { f ->
             add(
                 HeroSlide(
-                    f.title, formatPrice(f.price), categoryStyle(f.category).emoji,
+                    f.title, f.priceText(short = true), categoryStyle(f.category).emoji,
                     Color(0xFFFFB347), Color(0xFFE8590C), "View", f.imageUrls.firstOrNull(), false
                 ) { onOpen(f) }.also { it.tag = "HOT DEAL" }
             )
@@ -514,7 +516,9 @@ fun MarketScreen(
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                item { Chip("All", category == null) { category = null } }
+                item { Chip("All", category == null && dealFilter == null) { category = null; dealFilter = null } }
+                item { Chip("\uD83C\uDF81 Free", dealFilter == DEAL_FREE) { dealFilter = if (dealFilter == DEAL_FREE) null else DEAL_FREE } }
+                item { Chip("\uD83D\uDD04 Swap", dealFilter == DEAL_SWAP) { dealFilter = if (dealFilter == DEAL_SWAP) null else DEAL_SWAP } }
                 items(CATEGORIES) { c ->
                     Chip(c, category == c) { category = if (category == c) null else c }
                 }
@@ -557,7 +561,7 @@ fun MarketScreen(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                                Text(formatPrice(l.price), fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = Purple)
+                                Text(l.priceText(short = true), fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = Purple)
                             }
                         }
                     }
@@ -693,9 +697,9 @@ private fun HeroCard(s: HeroSlide, modifier: Modifier) {
 
     Box(
         modifier
-            .height(210.dp)
+            .height(165.dp)
             .pressScale(s.onClick, 0.98f)
-            .clip(RoundedCornerShape(28.dp))
+            .clip(RoundedCornerShape(24.dp))
             .background(Brush.linearGradient(listOf(s.c1, s.c2)))
             .then(
                 if (fancy) Modifier.drawBehind {
@@ -723,10 +727,10 @@ private fun HeroCard(s: HeroSlide, modifier: Modifier) {
                     .background(Brush.horizontalGradient(listOf(blend, Color.Transparent)))
             )
         } else {
-            Text(s.emoji, fontSize = 120.sp, modifier = Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = 4.dp))
+            Text(s.emoji, fontSize = 80.sp, modifier = Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = 4.dp))
         }
         Column(
-            Modifier.fillMaxHeight().fillMaxWidth(0.62f).padding(start = 20.dp, top = 16.dp, bottom = 18.dp),
+            Modifier.fillMaxHeight().fillMaxWidth(0.62f).padding(start = 16.dp, top = 12.dp, bottom = 12.dp),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
             Column {
@@ -739,9 +743,9 @@ private fun HeroCard(s: HeroSlide, modifier: Modifier) {
                                 .clip(CircleShape)
                                 .background(Color.White)
                         )
-                        Text(s.tag, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 2.sp)
+                        Text(s.tag, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.5.sp)
                     }
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(3.dp))
                 }
                 if (fancy) {
                     val shadow = androidx.compose.ui.graphics.Shadow(Color(0x66000000), androidx.compose.ui.geometry.Offset(0f, 4f), 10f)
@@ -749,7 +753,7 @@ private fun HeroCard(s: HeroSlide, modifier: Modifier) {
                         Text(
                             s.brand.uppercase(),
                             color = Color.White,
-                            fontSize = 12.sp,
+                            fontSize = 11.sp,
                             fontWeight = FontWeight.ExtraBold,
                             letterSpacing = 1.5.sp,
                             maxLines = 1,
@@ -757,13 +761,13 @@ private fun HeroCard(s: HeroSlide, modifier: Modifier) {
                         )
                     }
                     if (s.small.isNotBlank()) {
-                        Text(s.small, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(s.small, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     Text(
                         s.big,
                         color = Color.White,
-                        fontSize = if (s.big.length > 9) 30.sp else 42.sp,
-                        lineHeight = if (s.big.length > 9) 32.sp else 44.sp,
+                        fontSize = if (s.big.length > 9) 22.sp else 30.sp,
+                        lineHeight = if (s.big.length > 9) 24.sp else 32.sp,
                         fontWeight = FontWeight.ExtraBold,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
@@ -772,31 +776,31 @@ private fun HeroCard(s: HeroSlide, modifier: Modifier) {
                     Text(
                         s.title,
                         color = Color.White.copy(alpha = 0.95f),
-                        fontSize = 14.sp,
+                        fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
-                        maxLines = 2,
+                        maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 } else {
                     Text(
                     s.title,
                     color = Color.White,
-                    fontSize = if (long) 22.sp else 28.sp,
-                    lineHeight = if (long) 25.sp else 31.sp,
+                    fontSize = if (long) 17.sp else 21.sp,
+                    lineHeight = if (long) 20.sp else 24.sp,
                     fontWeight = FontWeight.ExtraBold,
-                    maxLines = 3,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
                 if (s.sub.isNotBlank()) {
                     Text(
                         s.sub,
                         color = Color.White.copy(alpha = 0.95f),
-                        fontSize = 13.sp,
-                        lineHeight = 17.sp,
+                        fontSize = 12.sp,
+                        lineHeight = 15.sp,
                         fontWeight = FontWeight.SemiBold,
-                        maxLines = 2,
+                        maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(top = 6.dp)
+                        modifier = Modifier.padding(top = 3.dp)
                     )
                 }
                 }
@@ -804,22 +808,22 @@ private fun HeroCard(s: HeroSlide, modifier: Modifier) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(
                     Modifier
-                        .heightIn(min = 44.dp)
+                        .heightIn(min = 36.dp)
                         .clip(CircleShape)
                         .background(if (fancy) Color(0xFFFFE08A) else Color.White)
-                        .padding(horizontal = 16.dp),
+                        .padding(horizontal = 14.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
                         s.button,
                         color = if (fancy) OnBrand else s.c2,
-                        fontSize = 14.sp,
+                        fontSize = 13.sp,
                         fontWeight = FontWeight.ExtraBold
                     )
                     Text(
                         "  →",
                         color = if (fancy) OnBrand else s.c2,
-                        fontSize = 14.sp,
+                        fontSize = 13.sp,
                         fontWeight = FontWeight.ExtraBold,
                         modifier = Modifier.offset(x = if (fancy) nudge.dp else 0.dp)
                     )
@@ -908,7 +912,7 @@ private fun HotDealsShelf(items: List<Listing>, onOpen: (Listing) -> Unit) {
                         modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 8.dp)
                     )
                     Text(
-                        formatPrice(l.price),
+                        l.priceText(short = true),
                         fontSize = 15.sp,
                         fontWeight = FontWeight.ExtraBold,
                         color = Color(0xFFEA580C),

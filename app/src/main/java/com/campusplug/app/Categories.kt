@@ -55,7 +55,13 @@ private fun shortUnit(unit: String): String = when (unit) {
 }
 
 /** "KSh 500 per hour", or "KSh 500/hr" when space is tight. */
-fun Listing.priceText(short: Boolean = false): String =
+fun Listing.priceText(short: Boolean = false): String = when {
+    isFree -> "Free"
+    isSwap -> "Swap"
+    else -> priceTextRaw(short)
+}
+
+private fun Listing.priceTextRaw(short: Boolean): String =
     formatPrice(price) + when {
         priceUnit.isBlank() -> ""
         short -> shortUnit(priceUnit)
@@ -74,3 +80,13 @@ fun safetyShort(category: String): String = when (kindOf(category)) {
     Kind.HOUSING -> "Visit the place before paying any deposit."
     else -> "Meet in a public spot like the Library. Pay on pickup."
 }
+
+/** Short badge text for the deal type, or null for a normal sale. */
+fun Listing.dealBadge(): String? = when {
+    isFree -> "\uD83C\uDF81 Free"
+    isSwap -> "\uD83D\uDD04 Swap"
+    else -> null
+}
+
+/** Only everyday goods can be given away or swapped. */
+fun canGiveOrSwap(category: String): Boolean = kindOf(category) == Kind.GOODS

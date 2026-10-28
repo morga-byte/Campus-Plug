@@ -114,7 +114,7 @@ private fun SavedRow(l: Listing, favorite: Boolean, onToggle: () -> Unit, onOpen
         ListingImage(l, Modifier.size(82.dp).clip(RoundedCornerShape(16.dp)), 30.sp)
         Column(Modifier.weight(1f)) {
             Text(l.title, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(formatPrice(l.price), fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, color = Purple, maxLines = 1)
+            Text(l.priceText(short = true), fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, color = Purple, maxLines = 1)
             Row(Modifier.padding(top = 3.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("\uD83D\uDCCD", fontSize = 11.sp)
                 Spacer(Modifier.width(4.dp))
