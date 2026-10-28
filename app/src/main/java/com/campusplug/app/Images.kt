@@ -5,8 +5,10 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.net.Uri
-import android.util.LruCache
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.fillMaxSize
+import coil.compose.SubcomposeAsyncImage
+import coil.request.ImageRequest
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.graphics.Color
@@ -25,8 +27,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
@@ -35,80 +35,23 @@ import java.util.UUID
 
 var lastUploadError: String = ""
 
-private val imageCache = object : LruCache<String, Bitmap>((Runtime.getRuntime().maxMemory() / 8).toInt()) {
-    override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
-}
-
 /** Asks Cloudinary for a resized JPEG so tiles load fast on mobile data. */
 fun thumbUrl(url: String, w: Int, h: Int): String =
     if (url.contains("/upload/")) url.replace("/upload/", "/upload/c_fill,w_$w,h_$h,q_auto,f_jpg/") else url
-
-/** At most a few photos download at once, so the ones on screen are not stuck behind a long queue. */
-private val downloadGate = Semaphore(6)
-
-private fun cacheFileFor(context: Context, key: String): java.io.File {
-    val dir = java.io.File(context.cacheDir, "img").apply { mkdirs() }
-    val name = java.security.MessageDigest.getInstance("MD5").digest(key.toByteArray())
-        .joinToString("") { "%02x".format(it) }
-    return java.io.File(dir, name)
-}
-
-/** Memory first, then the phone's storage, then the network (three tries). Saved photos open instantly next time. */
-private suspend fun loadBitmap(context: Context, full: String): Bitmap? {
-    imageCache.get(full)?.let { return it }
-    return withContext(Dispatchers.IO) {
-        val file = cacheFileFor(context, full)
-        var result: Bitmap? = null
-        if (file.exists() && file.length() > 0L) {
-            result = try { BitmapFactory.decodeFile(file.path) } catch (e: Exception) { null }
-            if (result == null) file.delete()
-        }
-        if (result == null) {
-            downloadGate.acquire()
-            try {
-                var attempt = 0
-                while (result == null && attempt < 3) {
-                    try {
-                        val conn = URL(full).openConnection() as HttpURLConnection
-                        conn.connectTimeout = 8000
-                        conn.readTimeout = 15000
-                        val bytes = conn.inputStream.use { it.readBytes() }
-                        result = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-                        if (result != null) {
-                            try {
-                                val tmp = java.io.File(file.path + ".tmp")
-                                tmp.writeBytes(bytes)
-                                tmp.renameTo(file)
-                            } catch (e: Exception) { }
-                        }
-                    } catch (e: Exception) { }
-                    if (result == null) {
-                        attempt++
-                        if (attempt < 3) delay(400L * attempt)
-                    }
-                }
-            } finally {
-                downloadGate.release()
-            }
-        }
-        if (result != null) imageCache.put(full, result)
-        result
-    }
-}
 
 @Composable
 fun RemoteImage(url: String, modifier: Modifier = Modifier, w: Int = 600, h: Int = 450) {
     val context = LocalContext.current
     val full = remember(url, w, h) { thumbUrl(url, w, h) }
-    val bmp by produceState<Bitmap?>(initialValue = imageCache.get(full), key1 = full) {
-        if (value == null) value = loadBitmap(context, full)
-    }
-    val b = bmp
-    if (b != null) {
-        Image(bitmap = b.asImageBitmap(), contentDescription = null, modifier = modifier, contentScale = ContentScale.Crop)
-    } else {
-        Box(modifier.background(shimmerBrush()))
-    }
+    val request = remember(full) { ImageRequest.Builder(context).data(full).crossfade(true).build() }
+    SubcomposeAsyncImage(
+        model = request,
+        contentDescription = null,
+        modifier = modifier,
+        contentScale = ContentScale.Crop,
+        loading = { Box(Modifier.fillMaxSize().background(shimmerBrush())) },
+        error = { Box(Modifier.fillMaxSize().background(shimmerBrush())) }
+    )
 }
 
 /** Shows the first photo of a listing, or the coloured category tile if it has none. */
@@ -229,7 +172,9 @@ suspend fun uploadImage(context: Context, uri: Uri): String? = withContext(Dispa
                     for ((tw, th) in listOf(600 to 450, 1000 to 800)) {
                         try {
                             URL(thumbUrl(url, tw, th)).openStream().use { it.readBytes() }
-                        } catch (e: Exception) { }
+                        } catch (e: Exception) {
+                            // Best-effort warm-up of Cloudinary's resized copies; safe to ignore.
+                        }
                     }
                 }.start()
                 url
@@ -241,6 +186,7 @@ suspend fun uploadImage(context: Context, uri: Uri): String? = withContext(Dispa
         }
     } catch (e: Exception) {
         lastUploadError = e.message ?: "Network error."
+        Track.problem("uploadImage", e)
         null
     }
 }
@@ -252,15 +198,16 @@ fun FitImage(url: String, modifier: Modifier = Modifier, max: Int = 1600) {
     val full = remember(url, max) {
         if (url.contains("/upload/")) url.replace("/upload/", "/upload/c_limit,w_$max,h_$max,q_auto,f_jpg/") else url
     }
-    val bmp by produceState<Bitmap?>(initialValue = imageCache.get(full), key1 = full) {
-        if (value == null) value = loadBitmap(context, full)
-    }
-    val b = bmp
-    if (b != null) {
-        Image(bitmap = b.asImageBitmap(), contentDescription = null, modifier = modifier, contentScale = ContentScale.Fit)
-    } else {
-        Box(modifier, contentAlignment = Alignment.Center) {
-            CircularProgressIndicator(Modifier.size(28.dp), color = Color.White, strokeWidth = 2.dp)
+    val request = remember(full) { ImageRequest.Builder(context).data(full).crossfade(true).build() }
+    SubcomposeAsyncImage(
+        model = request,
+        contentDescription = null,
+        modifier = modifier,
+        contentScale = ContentScale.Fit,
+        loading = {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(Modifier.size(28.dp), color = Color.White, strokeWidth = 2.dp)
+            }
         }
-    }
+    )
 }

@@ -19,7 +19,9 @@ object Track {
             analytics().setUserId(uid)
             if (!campus.isNullOrBlank()) analytics().setUserProperty("campus", campus.take(36))
             FirebaseCrashlytics.getInstance().setUserId(uid)
-        } catch (_: Exception) { }
+        } catch (_: Exception) {
+            // Analytics must never crash the app.
+        }
     }
 
     fun event(name: String, vararg params: Pair<String, String>) {
@@ -27,7 +29,9 @@ object Track {
             val b = Bundle()
             for ((k, v) in params) b.putString(k, v.take(100))
             analytics().logEvent(name, b)
-        } catch (_: Exception) { }
+        } catch (_: Exception) {
+            // Analytics must never crash the app.
+        }
     }
 
     /** Records a handled problem so it shows up in Crashlytics as a non-fatal. */
@@ -35,6 +39,8 @@ object Track {
         try {
             FirebaseCrashlytics.getInstance().log(where)
             FirebaseCrashlytics.getInstance().recordException(t)
-        } catch (_: Exception) { }
+        } catch (_: Exception) {
+            // Analytics must never crash the app.
+        }
     }
 }

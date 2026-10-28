@@ -11,3 +11,15 @@ local.properties
 
 # Local Kotlin backup files
 *.kt.bak*
+
+# Backups and scratch files
+*.backup
+*_backup.kt
+*_before_*.kt
+*.bak
+*.orig
+
+# Signing secrets: never commit these
+*.jks
+*.keystore
+keystore.properties
