@@ -1,6 +1,8 @@
 package com.campusplug.app
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -10,6 +12,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -92,7 +95,7 @@ private fun sumTotal(items: List<Pair<Listing, Int>>): Double {
 }
 
 /** The message a student sends a seller about what they want from them. */
-fun cartMessage(items: List<Pair<Listing, Int>>): String {
+fun cartMessage(items: List<Pair<Listing, Int>>, spotOverride: String? = null): String {
     val sb = StringBuilder()
     sb.append("Hi! I'd like to get ")
     sb.append(if (items.size == 1) "this" else "these")
@@ -108,7 +111,7 @@ fun cartMessage(items: List<Pair<Listing, Int>>): String {
     val total = sumTotal(items)
     if (total > 0.0) sb.append("Total: ").append(formatPrice(total)).append("\n")
     sb.append("When can we meet")
-    val spot = items.first().first.location.trim()
+    val spot = (spotOverride ?: items.first().first.location).trim()
     if (spot.isNotEmpty()) sb.append(" at ").append(spot)
     sb.append("?")
     return sb.toString()
@@ -121,7 +124,8 @@ fun CartContent(
     onOpen: (Listing) -> Unit,
     onChangeQty: (String, Int) -> Unit,
     onClear: () -> Unit,
-    onMessageSeller: (Listing, String) -> Unit
+    onMessageSeller: (Listing, String) -> Unit,
+    onBrowse: () -> Unit = {}
 ) {
     val db = remember { FirebaseFirestore.getInstance() }
     var found by remember { mutableStateOf<List<Listing>>(emptyList()) }
@@ -169,11 +173,13 @@ fun CartContent(
             Text("Your cart is empty", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = TextPrimary)
             Spacer(Modifier.height(6.dp))
             Text(
-                "Open a listing and tap Add to cart.",
+                "Tap the + on any item to add it here.",
                 color = TextSecondary,
                 fontSize = 14.sp,
                 textAlign = TextAlign.Center
             )
+            Spacer(Modifier.height(16.dp))
+            PrimaryButton("Browse listings", onBrowse, Modifier.fillMaxWidth())
         }
     } else if (!loaded) {
         Text("Loading your cart...", color = TextSecondary, fontSize = 14.sp)
@@ -203,6 +209,7 @@ private fun CartBody(
         val seller = items.first()
         val picked = items.map { Pair(it, qtyFor(it, cart[it.id] ?: 1)) }
         val subtotal = sumTotal(picked)
+        var spot by remember(sid) { mutableStateOf(seller.location.trim()) }
         Column(
             Modifier.fillMaxWidth().padding(bottom = 14.dp).card(RoundedCornerShape(22.dp)).padding(12.dp)
         ) {
@@ -217,9 +224,16 @@ private fun CartBody(
                 color = Purple
             )
             Spacer(Modifier.height(10.dp))
+            Text("Meet at", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = TextSecondary)
+            Spacer(Modifier.height(6.dp))
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                val choices = (listOf(seller.location.trim()).filter { it.isNotEmpty() } + SPOTS).distinct()
+                for (s in choices) Chip(s, s == spot) { spot = s }
+            }
+            Spacer(Modifier.height(10.dp))
             PrimaryButton(
                 "Message " + seller.sellerName.substringBefore(" "),
-                { onMessageSeller(seller, cartMessage(picked)) },
+                { onMessageSeller(seller, cartMessage(picked, spot.ifBlank { null })) },
                 Modifier.fillMaxWidth()
             )
         }
@@ -271,6 +285,8 @@ private fun CartRow(
         Column(Modifier.weight(1f)) {
             Text(l.title, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(label, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = Purple)
+            if (available && l.priceDropped) Text("\u2193 Price dropped", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF16A34A))
+            if (available && l.hasStock && l.quantity in 1..3) Text("Only " + l.quantity + " left", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Danger)
             if (available && l.hasStock && l.quantity > 1) {
                 Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(

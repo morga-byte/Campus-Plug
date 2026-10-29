@@ -105,7 +105,11 @@ fun MarketScreen(
     blockedIds: Set<String>,
     favoriteIds: Set<String>,
     onToggleFavorite: (Listing) -> Unit,
-    onWanted: () -> Unit = {}
+    onWanted: () -> Unit = {},
+    cartIds: Set<String> = emptySet(),
+    cartCount: Int = 0,
+    onToggleCart: (Listing) -> Unit = {},
+    onCart: () -> Unit = {}
 ) {
     val db = remember { FirebaseFirestore.getInstance() }
     val context = LocalContext.current
@@ -340,6 +344,31 @@ fun MarketScreen(
                         Text("  \u2304", fontSize = 13.sp, color = TextSecondary)
                     }
                 }
+                Box(
+                    Modifier
+                        .size(44.dp)
+                        .pressScale(onCart, 0.92f)
+                        .card(CircleShape)
+                        .semantics { contentDescription = "Cart" },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("\uD83D\uDED2", fontSize = 20.sp)
+                    if (cartCount > 0) {
+                        Text(
+                            if (cartCount > 9) "9+" else cartCount.toString(),
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color.White,
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(top = 2.dp, end = 0.dp)
+                                .clip(CircleShape)
+                                .background(HeartRed)
+                                .padding(horizontal = 5.dp, vertical = 1.dp)
+                        )
+                    }
+                }
+                Spacer(Modifier.width(8.dp))
                 Box(
                     Modifier
                         .size(44.dp)
@@ -647,6 +676,8 @@ fun MarketScreen(
                                 favorite = l.id in favoriteIds,
                                 onToggleFavorite = { onToggleFavorite(l) },
                                 featured = l.id in featuredIds,
+                                inCart = l.id in cartIds,
+                                onToggleCart = if (l.canCart && l.sellerId != me.uid) ({ onToggleCart(l) }) else null,
                                 onClick = { onOpen(l) }
                             )
                         }
@@ -933,6 +964,8 @@ fun ListingTile(
     favorite: Boolean,
     onToggleFavorite: () -> Unit,
     featured: Boolean = false,
+    inCart: Boolean = false,
+    onToggleCart: (() -> Unit)? = null,
     onClick: () -> Unit
 ) {
     Column(
@@ -986,6 +1019,22 @@ fun ListingTile(
                         .background(Color(0xFFBFF3D3))
                         .border(1.dp, Color(0xB3FFFFFF), CircleShape)
                         .padding(horizontal = 10.dp, vertical = 4.dp)
+                )
+            }
+            if (onToggleCart != null && l.status != "sold") {
+                Text(
+                    if (inCart) "\u2713" else "+",
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = if (inCart) Color.White else OnBrand,
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(8.dp)
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .then(if (inCart) Modifier.background(Purple) else Modifier.background(BrandBright))
+                        .pressScale({ onToggleCart() }, 0.9f)
+                        .wrapContentSize(Alignment.Center)
                 )
             }
             if (l.status == "sold") {

@@ -27,6 +27,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -635,6 +636,44 @@ fun ListRow(onClick: () -> Unit, modifier: Modifier = Modifier, content: @Compos
     )
 }
 
+private val LOADING_TIPS = listOf(
+    "Warming up the marketplace...",
+    "Finding deals near you...",
+    "Dusting off the textbooks...",
+    "Rounding up campus sellers...",
+    "Almost there..."
+)
+
+/** Three dots that hop one after another, instead of a plain spinner. */
+@Composable
+private fun BouncingDots() {
+    val t = rememberInfiniteTransition(label = "dots")
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        for (i in 0 until 3) {
+            val lift by t.animateFloat(
+                initialValue = 0f,
+                targetValue = 1f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(450, easing = FastOutSlowInEasing),
+                    repeatMode = RepeatMode.Reverse,
+                    initialStartOffset = StartOffset(i * 150)
+                ),
+                label = "dot" + i
+            )
+            Box(
+                Modifier
+                    .size(10.dp)
+                    .graphicsLayer {
+                        translationY = -10.dp.toPx() * lift
+                        alpha = 0.45f + 0.55f * lift
+                    }
+                    .clip(CircleShape)
+                    .background(Purple)
+            )
+        }
+    }
+}
+
 @Composable
 fun LoadingScreen() {
     val t = rememberInfiniteTransition(label = "boot")
@@ -650,30 +689,78 @@ fun LoadingScreen() {
         animationSpec = infiniteRepeatable(tween(1100, easing = FastOutSlowInEasing), RepeatMode.Reverse),
         label = "halo"
     )
+    val orbit by t.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(tween(9000, easing = LinearEasing)),
+        label = "orbit"
+    )
+    val spin by t.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(tween(1500, easing = LinearEasing)),
+        label = "spin"
+    )
+    var tip by remember { mutableStateOf(0) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(1700)
+            tip = (tip + 1) % LOADING_TIPS.size
+        }
+    }
     var shown by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { shown = true }
     val appear by animateFloatAsState(if (shown) 1f else 0f, tween(500), label = "appear")
+    val icons = listOf("\uD83D\uDECD\uFE0F", "\uD83D\uDCDA", "\uD83C\uDFA7", "\uD83D\uDC5F")
+    val spots = listOf(Alignment.TopCenter, Alignment.CenterEnd, Alignment.BottomCenter, Alignment.CenterStart)
     Surface(modifier = Modifier.fillMaxSize().glassBackdrop(), color = Color.Transparent) {
         Column(
             Modifier.fillMaxSize().graphicsLayer { alpha = appear },
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
-            Box(contentAlignment = Alignment.Center) {
+            Box(Modifier.size(230.dp), contentAlignment = Alignment.Center) {
                 Box(
                     Modifier
                         .size(150.dp)
                         .graphicsLayer { scaleX = breathe; scaleY = breathe; alpha = halo }
                         .background(Brush.radialGradient(listOf(Color(0xFFFF8F45), Color.Transparent)), CircleShape)
                 )
+                // Campus goodies orbiting the logo, kept upright as they travel.
+                Box(Modifier.fillMaxSize().graphicsLayer { rotationZ = orbit }) {
+                    for (i in icons.indices) {
+                        Text(
+                            icons[i],
+                            fontSize = 26.sp,
+                            modifier = Modifier.align(spots[i]).graphicsLayer { rotationZ = -orbit }
+                        )
+                    }
+                }
+                // Glowing arc that chases around the logo.
+                Box(
+                    Modifier
+                        .size(104.dp)
+                        .graphicsLayer { rotationZ = spin }
+                        .drawBehind {
+                            drawArc(
+                                brush = Brush.sweepGradient(listOf(Color.Transparent, Color(0xFFFF8F45))),
+                                startAngle = 0f,
+                                sweepAngle = 280f,
+                                useCenter = false,
+                                style = Stroke(width = 4.dp.toPx(), cap = StrokeCap.Round)
+                            )
+                        }
+                )
                 Box(Modifier.graphicsLayer { scaleX = breathe; scaleY = breathe }) { LogoMark(72.dp) }
             }
-            Spacer(Modifier.height(22.dp))
+            Spacer(Modifier.height(10.dp))
             Text("Campus Plug", fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = TextPrimary)
-            Spacer(Modifier.height(4.dp))
-            Text("Buy, sell and swap on campus", fontSize = 14.sp, color = TextSecondary)
-            Spacer(Modifier.height(26.dp))
-            CircularProgressIndicator(Modifier.size(22.dp), color = Purple, strokeWidth = 2.dp)
+            Spacer(Modifier.height(6.dp))
+            Crossfade(targetState = tip, animationSpec = tween(500), label = "tip") { i ->
+                Text(LOADING_TIPS[i], fontSize = 14.sp, color = TextSecondary, textAlign = TextAlign.Center)
+            }
+            Spacer(Modifier.height(28.dp))
+            BouncingDots()
         }
     }
 }

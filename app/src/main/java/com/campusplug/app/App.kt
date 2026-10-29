@@ -259,7 +259,11 @@ private fun Shell(auth: FirebaseAuth, user: FirebaseUser, campus: String, onCamp
                         blockedIds = blockedIds,
                         favoriteIds = favoriteIds,
                         onToggleFavorite = { toggleFavorite(it) },
-                        onWanted = { sheet = Sheet.Wanted }
+                        onWanted = { sheet = Sheet.Wanted },
+                        cartIds = cart.keys,
+                        cartCount = cart.values.sum(),
+                        onToggleCart = { toggleCart(it) },
+                        onCart = { sheet = Sheet.Cart }
                     )
                     HomeTab.Saved -> SavedScreen(
                         me = user,
@@ -453,6 +457,7 @@ private fun Shell(auth: FirebaseAuth, user: FirebaseUser, campus: String, onCamp
                         onOpen = { sheet = Sheet.Detail(it) },
                         onChangeQty = { id, q -> setCartQty(db, user.uid, id, q) },
                         onClear = { clearCart(db, user.uid) },
+                        onBrowse = { sheet = null; tab = HomeTab.Home },
                         onMessageSeller = { l, text ->
                             chatDraft = text
                             startConversation(
